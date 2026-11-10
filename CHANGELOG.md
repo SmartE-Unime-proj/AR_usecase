@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Phase 2 REST integration (specification section 22.2):
+  - Formal device service API: `docs/api.md` (normative) and
+    `docs/openapi.yaml`, covering marker resolution, device lookup, the
+    phase 3 action endpoint, limits, errors and client behaviour.
+  - Bearer authentication with the JWT from `BEASTTAGXR_TOKEN`. Non-sensitive
+    claims (subject, issuer, audience, expiry) are logged for diagnostics; the
+    token itself never is. Without a token the HUD runs unauthenticated, and a
+    `401` hides all device data and asks for a restart.
+  - Marker resolution and device lookup over HTTPS (libcurl) on a network
+    worker thread with a bounded queue, a 3 s timeout, a 64 KiB response limit
+    and no redirects.
+  - Typed schema validation: whole-response rejection for structural
+    violations, field-level invalidation for out-of-range or mistyped values.
+  - In-memory binding and device caches, shared between markers bound to the
+    same device, with automatic retry of transient failures only.
+  - `Refresh` (R / F5) refetches the selected device; previous data stays
+    visible while it is pending or if it fails.
+  - HUD: severity-colored rings, a pulsing ring while loading, a warning ring
+    when unavailable, read-only device panels with status label, fields and
+    update time, an explicit unavailable panel with the reason, and a global
+    authentication indicator.
+  - Configuration key `network.development_mode` and command-line options
+    `--base-url` and `--dev-network`. Plain HTTP and disabled certificate
+    verification are accepted only in development mode for a loopback host.
+  - `scripts/mock-service.bb` mock device service with scenario data
+    (`scripts/mock-service-data.json`) and `config/beasttagxr.mock.json`.
+  - Unit tests for the API schema, response classification, HTTPS policy,
+    JWT claims, device cache and scene composition.
 - Phase 1 foundational prototype (specification section 22.1):
   - Meson build (C++23) with a `hud` feature option for builds without SDL
     (core and tests only) and a `tests` feature option.
@@ -55,5 +83,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation: README, configuration, calibration, demo checklist,
   architecture overview, decision log and `AGENTS.md`.
 - `.clang-format` and `.clang-tidy` configuration.
+
+### Changed
+
+- The panel no longer shows phase 1 diagnostics (center distance, decision
+  margin, camera position); it shows device data or the unavailable reason.
+- `network.maximum_response_bytes` is limited to 65536 and
+  `network.request_timeout_ms` to 30000.
 
 [Unreleased]: https://example.invalid/beast-tag-xr/compare/e5e957f...HEAD

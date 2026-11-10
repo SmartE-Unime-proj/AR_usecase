@@ -7,17 +7,19 @@ implementation choices are in [the decision log](decisions.md).
 
 ## 1. Big picture
 
-BeastTagXR is a single-process, single-threaded C++23 program built as a
-**functional core with an imperative shell**:
+BeastTagXR is a single-process C++23 program built as a **functional core
+with an imperative shell**. One main thread does all domain work. A network
+worker thread performs HTTP requests only:
 
 - **Core.** Domain logic: tracking, selection, mapping, calibration,
-  configuration and scene composition. It works on plain value types, never
+  configuration, API schema validation, the device cache and scene
+  composition. It works on plain value types, never
   performs I/O, and takes the current time as a parameter. It is compiled
   into the static library `btxr_core` and is the only code linked into the
   unit tests.
 - **Shell.** Thin adapters that own the external world: the V4L2 device,
-  the AprilTag library, SDL3 windowing and input, OpenGL, SDL_ttf, and
-  stderr/stdout. They convert foreign data into core types at the boundary.
+  the AprilTag library, SDL3 windowing and input, OpenGL, SDL_ttf, libcurl
+  and its worker thread, and stderr/stdout. They convert foreign data into core types at the boundary.
 
 ```text
  SHELL (I/O, libraries)                         CORE (pure, time injected)
@@ -30,9 +32,13 @@ BeastTagXR is a single-process, single-threaded C++23 program built as a
                KeyboardAdapter ─InputEvent─► Application ──► MarkerTracker
                                             (coordinator,  ──► SelectionController
                                              main loop)    ──► CalibrationSession
-                                               │           ──► build_scene() ─► Scene
-                                               ▼                                  │
- display ◄── HudWindow ◄── Renderer (OpenGL, TextRenderer) ◄──────────────────────┘
+                                               │  ▲        ──► DeviceDirectory ─ApiRequest─┐
+                                               │  └─ApiResult───────────────────────────┐  │
+                                               │           ──► build_scene() ─► Scene   │  │
+                                               ▼                                  │     │  │
+ display ◄── HudWindow ◄── Renderer (OpenGL, TextRenderer) ◄──────────────────────┘     │  │
+                                                                                        │  ▼
+ device service ◄─HTTPS─ HttpClient (libcurl) ◄── NetworkWorker thread, queue ≤ 16 ─────┘
  stderr  ◄── log:: JSON Lines (diagnostics, called from both sides)
  stdout  ◄── calibration fragment
 ```
@@ -51,12 +57,14 @@ Every decision it delegates goes to the core.
 | `src/hud/` | `mapping` (camera→HUD math), `CalibrationSession`, `text_sanitize`, `Scene` data: core. `HudWindow`, `Renderer`, `TextRenderer`: shell | SDL3, SDL_ttf, epoxy/OpenGL, kept inside the `.cpp` files |
 | `src/input/` | `InputAction`/`CalibrationAction`/`InputEvent`, `InputAdapter` interface, `KeyboardAdapter` with pure `translate_key()` | std only |
 | `src/capture/` | `GrayFrame`, `V4l2Camera` | Linux V4L2 headers, kept inside `v4l2_camera.cpp` |
+| `src/model/device.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data | std only |
+| `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
-| `scripts/` | `make-tag-sheet.bb` (printable tag PDF) | babashka, rsvg-convert |
+| `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service) | babashka, rsvg-convert |
 
-**Boundary rule.** No public header exposes SDL, V4L2, AprilTag or nlohmann
-types. Shell classes use a private `Impl` (pimpl) or opaque fields, so their
+**Boundary rule.** No public header exposes SDL, V4L2, AprilTag, curl or
+nlohmann types. Shell classes use a private `Impl` (pimpl) or opaque fields, so their
 headers include only std and project headers. This keeps `application.cpp`
 and all tests free of third-party headers.
 
@@ -97,13 +105,19 @@ vsync is unavailable):
 6. **Selection.** Confirmed tracks become `SelectionCandidate`s
    (distance, present). `SelectionController::update()` decides the
    selection. The result is fed back to the tracker with `set_retained()`.
-7. **Scene.** `build_scene()` turns tracker, selection, mapping, mode and
-   notifications into a toolkit-free `Scene`.
-8. **Render.** `Renderer::render()` draws the `Scene` in the specified order
+7. **Devices.** Results from the network worker are applied to the
+   `DeviceDirectory` and logged. Every confirmed marker is passed to
+   `DeviceDirectory::want()`, and the requests it queues are submitted to the
+   worker.
+8. **Scene.** `build_scene()` turns tracker, selection, device views, auth
+   state, mapping, mode and notifications into a toolkit-free `Scene`.
+9. **Render.** `Renderer::render()` draws the `Scene` in the specified order
    (background/preview → leader line → marks → panel background → panel text
    → overlays), then `HudWindow::swap()`.
 
 All core calls receive the single `now` sampled at the top of the iteration.
+`Refresh` (step 2) calls `DeviceDirectory::refresh()` for the selected marker
+and submits the request immediately.
 
 ## 5. State machines
 
@@ -147,7 +161,27 @@ The grace period is timed by the tracker, not by the selection. The
 selection only reacts to the selected marker disappearing from the
 candidates.
 
-### 5.3 Application modes
+### 5.3 Device data (`DeviceDirectory`)
+
+The contract and the client policy are in [the API](api.md) §7.
+
+```text
+ binding (per MarkerId)                     device (per device_id, shared)
+ ──────────────────────                     ──────────────────────────────
+ absent ─want─► pending ─200─► resolved ──► absent ─► pending ─200─► cached (live)
+                   │                                    │              │ Refresh
+                   └─fail─► failed                      └─fail─► failed  ▼
+                     │ transient & 10 s, or Refresh       │       pending (data kept,
+                     └──────────► pending                 └─►      "refreshing")
+ any 401 ──► auth Rejected: both caches cleared, no further requests
+```
+
+`view(marker)` reduces this to `Loading`, `Live` (with the device) or
+`Unavailable` (with a reason). Without a token the state is `Missing`, and
+every marker is unavailable without any request. Each pending entry stores its
+request id, and a result whose id does not match is ignored.
+
+### 5.4 Application modes
 
 `AppMode::Hud` ⇄ `AppMode::Calibration`. Calibration starts with
 `--calibrate` or `C`. It ends with Enter (apply in memory and print the
@@ -158,7 +192,12 @@ and the readout, but no panel.
 ## 6. Errors and failure handling
 
 - **Recoverable** operations return `std::expected<T, std::string>`: config
-  parsing, CLI parsing, camera open/poll, detector and renderer creation.
+  parsing, CLI parsing, camera open/poll, detector and renderer creation, API
+  response parsing, base URL parsing, and HTTP client creation.
+- **REST failures** never stop detection or rendering. Each request ends as a
+  typed `ApiResult`: a binding, a device, or an `ApiFailure` with a kind, a
+  short HUD message and a log detail. Malformed responses are rejected
+  atomically, and cached data stays as it was (spec 15.6).
 - **Startup** failures print to stderr, log, and exit (status 2 for usage
   or configuration, 1 for hardware or initialization). The camera is opened
   *before* the window, so a bad device never flashes a window.
@@ -170,22 +209,28 @@ and the readout, but no panel.
 
 ## 7. Threading and resources
 
-- One thread runs everything. AprilTag uses its own worker pool
-  (`detection.threads`) inside `detect()`.
+- The main thread runs everything except HTTP. AprilTag uses its own worker
+  pool (`detection.threads`) inside `detect()`.
+- The `NetworkWorker` thread owns the `HttpClient`. It pops `ApiRequest`
+  values from a queue of at most 16 entries, runs one blocking request at a
+  time, and pushes immutable `ApiResult` values that the main loop collects
+  once per iteration. Only these two queues are shared, both behind one mutex.
+  On shutdown, a curl progress callback aborts the request in flight.
 - Memory is bounded. The loop keeps one `GrayFrame`, at most 32 history bits
   per track, at most 3 notifications and at most 512 cached text textures
   (unused textures are evicted after 120 frames).
-- Phase 2 adds a network worker with a bounded queue that publishes
-  immutable results back to the main loop (spec 15.3–15.4).
+- The binding and device caches hold at most 64 entries each (LRU), and
+  response bodies are at most 64 KiB.
 
 ## 8. Logging
 
 `log::write(level, component, event, {fields})` serializes one JSON object
 per line to stderr, with its own escaping. Field values are typed
 (`bool`/integer/`double`/string/`null`). Components in use: `app`, `auth`,
-`capture`, `calibration`, `config`, `detection`, `hud`, `input`,
-`selection`. Raw tokens must never be passed to the logger. Phase 1 only logs
-whether `BEASTTAGXR_TOKEN` is present.
+`capture`, `calibration`, `config`, `detection`, `hud`, `input`, `network`,
+`selection`. Raw tokens must never be passed to the logger. The `auth`
+component logs whether `BEASTTAGXR_TOKEN` is present, its non-sensitive claims,
+and authentication rejection. All logging happens on the main thread.
 
 ## 9. Testing strategy
 
@@ -200,8 +245,7 @@ whether `BEASTTAGXR_TOKEN` is present.
 
 | Future work | Where it plugs in |
 |---|---|
-| Phase 2 REST device data | New `src/network/` (cpr adapter plus a JSON schema parser behind std types). Device and binding caches in the core. `build_scene()` gets device state (severity, fields, loading/unavailable). The worker owns the requests and the loop applies their results |
-| Phase 3 actions | Menu state in the core (selection of an action item); `Activate` handling in `Application`; action invocation through the network worker |
+| Phase 3 actions | `Device::actions` is already parsed and validated. Add menu state in the core (highlighted action), `Activate` handling in `Application`, a `POST` in `HttpClient`, an `InvokeAction` request kind in `api_protocol`, and the action endpoint to the mock service |
 | Phase 4 glasses buttons | A new `InputAdapter` implementation registered in `Application::input_adapters_` |
 | Pose estimation | A new adapter step after `detect()` using the `Observation` corners. The mapping stays in `hud/mapping` |
 | Additional tag families | `kFamilies` in `apriltag_detector.cpp` |

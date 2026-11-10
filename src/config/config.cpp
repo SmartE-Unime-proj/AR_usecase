@@ -2,6 +2,8 @@
 
 #include "diagnostics/log.hpp"
 #include "model/marker_id.hpp"
+#include "network/api_schema.hpp"
+#include "network/endpoint.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -207,12 +209,13 @@ void read_config(const Reader& root, Config& c) {
     if (root.has("network")) {
         Reader r = root.child("network");
         r.check_keys({"base_url", "request_timeout_ms", "maximum_response_bytes", "allow_redirects",
-                      "verify_certificate"});
+                      "verify_certificate", "development_mode"});
         r.read("base_url", c.network.base_url);
         r.read("request_timeout_ms", c.network.request_timeout_ms);
         r.read("maximum_response_bytes", c.network.maximum_response_bytes);
         r.read("allow_redirects", c.network.allow_redirects);
         r.read("verify_certificate", c.network.verify_certificate);
+        r.read("development_mode", c.network.development_mode);
     }
     if (root.has("logging")) {
         Reader r = root.child("logging");
@@ -344,13 +347,16 @@ std::expected<void, std::string> validate(const Config& c) {
             return fail("hud.background components must be in [0, 1]");
     }
 
-    if (c.network.request_timeout_ms <= 0)
-        return fail("network.request_timeout_ms must be positive");
-    if (c.network.maximum_response_bytes <= 0) {
-        return fail("network.maximum_response_bytes must be positive");
+    if (c.network.request_timeout_ms <= 0 || c.network.request_timeout_ms > 30000) {
+        return fail("network.request_timeout_ms must be in 1..30000");
     }
-    if (c.network.allow_redirects)
-        return fail("network.allow_redirects is not supported");
+    if (c.network.maximum_response_bytes <= 0 ||
+        c.network.maximum_response_bytes > static_cast<int>(kMaxResponseBytes)) {
+        return fail("network.maximum_response_bytes must be in 1..65536");
+    }
+    if (auto endpoint = check_transport_policy(c.network); !endpoint) {
+        return fail(endpoint.error());
+    }
 
     if (!log::parse_level(c.logging.level)) {
         return fail("logging.level must be one of debug, info, warn, error");
@@ -401,7 +407,8 @@ std::string to_json(const Config& c, int indent) {
           {"request_timeout_ms", c.network.request_timeout_ms},
           {"maximum_response_bytes", c.network.maximum_response_bytes},
           {"allow_redirects", c.network.allow_redirects},
-          {"verify_certificate", c.network.verify_certificate}}},
+          {"verify_certificate", c.network.verify_certificate},
+          {"development_mode", c.network.development_mode}}},
         {"logging", {{"level", c.logging.level}, {"format", c.logging.format}}},
     };
     return j.dump(indent);

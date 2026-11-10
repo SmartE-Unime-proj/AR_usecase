@@ -60,6 +60,9 @@ struct NetworkConfig {
     int maximum_response_bytes = 65536;
     bool allow_redirects = false;
     bool verify_certificate = true;
+    // Permits plain HTTP and disabled certificate verification, but only for
+    // a loopback host (spec 12.4).
+    bool development_mode = false;
 };
 
 struct LoggingConfig {

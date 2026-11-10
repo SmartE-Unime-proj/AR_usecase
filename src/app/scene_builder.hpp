@@ -4,9 +4,11 @@
 #include "detection/selection.hpp"
 #include "hud/mapping.hpp"
 #include "hud/scene.hpp"
+#include "network/device_directory.hpp"
 
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace btxr {
@@ -21,6 +23,10 @@ struct SceneInputs {
     double aspect = 16.0 / 9.0;       // Display width / height.
     std::vector<const Track*> tracks; // Confirmed tracks.
     SelectionState selection;
+    // Device state per confirmed marker; a missing entry counts as loading.
+    std::unordered_map<MarkerId, DeviceView, MarkerIdHash> devices;
+    AuthState auth = AuthState::Active;
+    double time_s = 0.0; // Animation clock (loading pulse).
     std::string camera_description;
     std::vector<SceneNotification> notifications;
     std::optional<SceneNotification> global_status;

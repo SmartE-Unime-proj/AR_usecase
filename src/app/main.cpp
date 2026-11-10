@@ -3,9 +3,14 @@
 #include "capture/v4l2_camera.hpp"
 #include "config/config.hpp"
 #include "diagnostics/log.hpp"
+#include "network/jwt.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -39,6 +44,37 @@ int list_formats(const std::string& device) {
         std::printf("\n");
     }
     return 0;
+}
+
+std::string iso_time(std::int64_t unix_seconds) {
+    const auto t = static_cast<std::time_t>(unix_seconds);
+    std::tm utc{};
+    char buf[32] = "";
+    if (gmtime_r(&t, &utc)) {
+        std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &utc);
+    }
+    return buf;
+}
+
+// Logs only non-sensitive claims, for diagnostics (spec 12.3, 12.5). The
+// service remains the only authority on whether the token is valid.
+void log_token_claims(std::string_view token) {
+    auto claims = btxr::decode_jwt_claims(token);
+    if (!claims) {
+        btxr::log::info("auth", "token_not_decodable");
+        return;
+    }
+    const auto now =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    const bool expired = claims->expires_at && *claims->expires_at <= now;
+    btxr::log::write(expired ? btxr::log::Level::Warn : btxr::log::Level::Info, "auth", "token_claims",
+                     {{"subject", claims->subject.value_or("")},
+                      {"issuer", claims->issuer.value_or("")},
+                      {"audience", claims->audience.value_or("")},
+                      {"expires_at", claims->expires_at ? iso_time(*claims->expires_at) : ""},
+                      {"not_before", claims->not_before ? iso_time(*claims->not_before) : ""},
+                      {"expired", expired}});
 }
 
 } // namespace
@@ -85,8 +121,8 @@ int main(int argc, char** argv) {
         return list_formats(config.camera.device);
     }
 
-    // Only the presence of the token is inspected; its value is never logged
-    // or used in this phase (spec 12.1, 12.5).
+    // The token's value is never logged (spec 12.5); it goes only into the
+    // Authorization header of the HTTP client.
     const char* token = std::getenv(kTokenVariable);
     const bool token_present = token && *token;
     btxr::log::info("auth", "token_status", {{"variable", kTokenVariable}, {"present", token_present}});
@@ -94,7 +130,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "beasttagxr: %s is not set and --require-auth was given\n", kTokenVariable);
         return 2;
     }
+    if (token_present) {
+        log_token_claims(token);
+    }
 
-    btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate});
+    btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate,
+                                              .token = token_present ? std::string(token) : std::string()});
     return app.run();
 }

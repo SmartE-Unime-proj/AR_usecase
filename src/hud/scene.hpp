@@ -7,7 +7,6 @@
 
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace btxr {
@@ -18,6 +17,7 @@ struct SceneRing {
     Color color;
     bool selected = false;
     bool lost = false;
+    bool warning = false;                 // Device data unavailable (spec 5.8).
     std::optional<double> dwell_progress; // 0..1, drawn as a radial arc.
 };
 
@@ -30,13 +30,19 @@ struct SceneArrow {
     bool lost = false;
 };
 
+struct SceneField {
+    std::string label;
+    std::string value;
+    bool invalid = false; // Drawn as a warning instead of a value.
+};
+
 struct ScenePanel {
     std::string title;
     std::string identity;
     std::string status;
     Color accent;
     bool lost = false;
-    std::vector<std::pair<std::string, std::string>> fields;
+    std::vector<SceneField> fields;
     std::string footer;
 };
 
@@ -64,6 +70,8 @@ struct Scene {
 
     std::vector<std::string> info_lines; // Diagnostics, bottom-left.
     std::vector<SceneNotification> notifications;
+    // Persistent connection or authentication indicator, top right.
+    std::optional<SceneNotification> connection_status;
     std::optional<SceneNotification> global_status;
 };
 

@@ -1,0 +1,188 @@
+#include "app/scene_builder.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+using namespace btxr;
+
+namespace {
+
+MarkerId tag() {
+    return {"building-a", "tag36h11", 7};
+}
+
+// REQUIRE stops the test case; value_or keeps the access checked.
+template <typename T>
+T required(const std::optional<T>& o) {
+    REQUIRE(o.has_value());
+    return o.value_or(T{});
+}
+
+Track centered_track() {
+    Track t;
+    t.id = tag();
+    t.center_norm = {0.5, 0.5};
+    t.center_px = {320, 240};
+    t.confirmed = true;
+    t.present = true;
+    return t;
+}
+
+Device laser_cutter() {
+    Device d;
+    d.device_id = "device-91";
+    d.version = 42;
+    d.name = "Laser Cutter";
+    d.status = {"available", Severity::Warning, "Hot"};
+    DeviceField temp{
+        "temperature", "Temperature", FieldType::Float, FieldValue{28.4}, "28.4 C", 0.0, 80.0, {}};
+    DeviceField bad{"pressure", "Pressure", FieldType::Integer, std::nullopt, "", {}, {}, "out of range"};
+    d.fields = {temp, bad};
+    d.updated_at = "2026-11-09T11:40:00Z";
+    return d;
+}
+
+struct Fixture {
+    Track track = centered_track();
+    Device device = laser_cutter();
+    SceneInputs in;
+
+    Fixture() {
+        in.tracks = {&track};
+        in.selection.selected = tag();
+        in.selection.panel_open = true;
+        in.auth = AuthState::Active;
+    }
+
+    void view(DeviceView v) { in.devices[tag()] = std::move(v); }
+    void live(bool refreshing = false) {
+        view({DeviceViewState::Live, &device, device.device_id, "", refreshing});
+    }
+    Scene build() const { return build_scene(in); }
+};
+
+bool same_rgb(Color a, Color b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+
+} // namespace
+
+TEST_CASE("live device: severity-colored ring and a read-only panel") {
+    Fixture f;
+    f.live();
+    Scene s = f.build();
+    REQUIRE(s.rings.size() == 1);
+    CHECK(same_rgb(s.rings[0].color, severity_color(Severity::Warning)));
+    CHECK(s.rings[0].color.a == 1.0f);
+    CHECK_FALSE(s.rings[0].warning);
+
+    const ScenePanel panel = required(s.panel);
+    CHECK(panel.title == "Laser Cutter");
+    CHECK(panel.identity.find("building-a / tag36h11 / 7") != std::string::npos);
+    CHECK(panel.identity.find("device-91") != std::string::npos);
+    CHECK(panel.status == "Hot"); // Color is never the only signal (spec 5.7).
+    CHECK(same_rgb(panel.accent, severity_color(Severity::Warning)));
+    REQUIRE(panel.fields.size() == 2);
+    CHECK(panel.fields[0].label == "Temperature");
+    CHECK(panel.fields[0].value == "28.4 C");
+    CHECK_FALSE(panel.fields[0].invalid);
+    CHECK(panel.fields[1].label == "Pressure");
+    CHECK(panel.fields[1].value == "Invalid");
+    CHECK(panel.fields[1].invalid);
+    CHECK(panel.footer.find("2026-11-09 11:40:00Z") != std::string::npos);
+    CHECK(s.leader_from);
+    CHECK_FALSE(s.connection_status);
+}
+
+TEST_CASE("live device without a name is titled with the tag id") {
+    Fixture f;
+    f.device.name.reset();
+    f.device.updated_at.reset();
+    f.live(true);
+    Scene s = f.build();
+    const ScenePanel panel = required(s.panel);
+    CHECK(panel.title == "Tag 7");
+    CHECK(panel.footer.find("Refreshing") != std::string::npos);
+}
+
+TEST_CASE("loading: pulsing neutral ring and no panel even after dwell") {
+    Fixture f;
+    f.view({DeviceViewState::Loading, nullptr, "", "", false});
+    bool dimmed = false;
+    for (int step = 0; step < 20; ++step) {
+        f.in.time_s = step * 0.1;
+        Scene s = f.build();
+        REQUIRE(s.rings.size() == 1);
+        CHECK(same_rgb(s.rings[0].color, severity_color(Severity::Unknown)));
+        dimmed = dimmed || s.rings[0].color.a < 0.9f;
+        CHECK_FALSE(s.panel);
+        CHECK_FALSE(s.leader_from);
+    }
+    CHECK(dimmed);
+}
+
+TEST_CASE("unavailable: warning ring and an explicit unavailable panel") {
+    Fixture f;
+    f.view({DeviceViewState::Unavailable, nullptr, "", "Tag 7 is not registered", false});
+    Scene s = f.build();
+    REQUIRE(s.rings.size() == 1);
+    CHECK(s.rings[0].warning);
+    CHECK(same_rgb(s.rings[0].color, severity_color(Severity::Unknown)));
+    const ScenePanel panel = required(s.panel);
+    CHECK(panel.title == "Tag 7");
+    CHECK(panel.status == "Unavailable");
+    REQUIRE(panel.fields.size() == 1);
+    CHECK(panel.fields[0].value == "Tag 7 is not registered");
+}
+
+TEST_CASE("without a token: unavailable rings, no panels, and a global indicator") {
+    Fixture f;
+    f.in.auth = AuthState::Missing;
+    f.view({DeviceViewState::Unavailable, nullptr, "", "Not authenticated", false});
+    Scene s = f.build();
+    CHECK(s.rings[0].warning);
+    CHECK_FALSE(s.panel);
+    const SceneNotification status = required(s.connection_status);
+    CHECK(status.text.find("BEASTTAGXR_TOKEN") != std::string::npos);
+}
+
+TEST_CASE("after an authentication rejection: no panels and a restart instruction") {
+    Fixture f;
+    f.in.auth = AuthState::Rejected;
+    f.view({DeviceViewState::Unavailable, nullptr, "", "Authentication rejected", false});
+    Scene s = f.build();
+    CHECK_FALSE(s.panel);
+    const SceneNotification status = required(s.connection_status);
+    CHECK(status.text.find("restart") != std::string::npos);
+}
+
+TEST_CASE("lost selected live device keeps its panel with a lost indicator") {
+    Fixture f;
+    f.live();
+    f.track.present = false;
+    f.in.selection.lost = true;
+    Scene s = f.build();
+    const ScenePanel panel = required(s.panel);
+    CHECK(panel.lost);
+    CHECK(panel.status.find("LOST") != std::string::npos);
+    CHECK(panel.status.find("Hot") != std::string::npos);
+    CHECK(s.rings[0].lost);
+}
+
+TEST_CASE("no panel before dwell completes") {
+    Fixture f;
+    f.live();
+    f.in.selection.panel_open = false;
+    f.in.selection.dwell_progress = 0.4;
+    Scene s = f.build();
+    CHECK_FALSE(s.panel);
+    CHECK(required(s.rings[0].dwell_progress) == doctest::Approx(0.4));
+}
+
+TEST_CASE("calibration mode shows no panel") {
+    Fixture f;
+    f.live();
+    f.in.mode = AppMode::Calibration;
+    CHECK_FALSE(f.build().panel);
+}

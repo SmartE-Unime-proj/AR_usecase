@@ -276,22 +276,49 @@ struct Renderer::Impl {
 
     struct PanelLayout {
         double x, y, w, h;
+        std::vector<bool> wrapped; // Per field: value on its own line.
     };
 
+    double panel_pad() const { return u(22); }
+    // Horizontal space taken by padding and the accent bar.
+    double panel_chrome() const { return 2 * panel_pad() + u(6); }
+    double field_gap() const { return u(24); }
+
+    // The panel grows with its content up to 90 % of the display width;
+    // field rows that still do not fit put the value on the next line.
     PanelLayout panel_layout(const ScenePanel& p, const Rect& safe) {
-        const double pad = u(22);
-        double h = pad;
+        double content = u(660) - panel_chrome();
+        auto widen = [&](double w) { content = std::max(content, w); };
+        widen(measure(FontRole::Title, p.title).x);
+        widen(measure(FontRole::Small, p.identity).x);
+        widen(measure(FontRole::Body, p.status).x);
+        if (!p.footer.empty())
+            widen(measure(FontRole::Small, p.footer).x);
+        for (const SceneField& f : p.fields) {
+            widen(measure(FontRole::Body, f.label).x + field_gap() + measure(FontRole::Body, f.value).x);
+        }
+        PanelLayout l;
+        l.w = std::min<double>(content + panel_chrome(), width * 0.9);
+        const double available = l.w - panel_chrome();
+
+        double h = panel_pad();
         h += measure(FontRole::Title, p.title).y + u(4);
         h += measure(FontRole::Small, p.identity).y + u(12);
         h += measure(FontRole::Body, p.status).y + u(12);
-        for (const auto& [label, value] : p.fields) {
-            h += std::max(measure(FontRole::Body, label).y, measure(FontRole::Body, value).y) + u(4);
+        for (const SceneField& f : p.fields) {
+            const Vec2 label = measure(FontRole::Body, f.label);
+            const Vec2 value = measure(FontRole::Body, f.value);
+            const bool wrap = label.x + field_gap() + value.x > available;
+            l.wrapped.push_back(wrap);
+            h += (wrap ? label.y + value.y : std::max(label.y, value.y)) + u(4);
         }
         if (!p.footer.empty())
             h += u(8) + measure(FontRole::Small, p.footer).y;
-        h += pad;
-        const double w = std::min<double>(u(660), width * 0.9);
-        return {(width - w) / 2.0, px_y(safe.top) + u(8), w, h};
+        h += panel_pad();
+        l.h = h;
+        l.x = (width - l.w) / 2.0;
+        l.y = px_y(safe.top) + u(8);
+        return l;
     }
 
     // ---- scene parts ----------------------------------------------------
@@ -324,6 +351,11 @@ struct Renderer::Impl {
             label_offset = arc_radius + u(8);
         }
         flush();
+        if (r.warning) {
+            // Unavailable device data: a neutral ring with a warning mark.
+            const Vec2 size = measure(FontRole::Body, "!");
+            text_at(FontRole::Body, "!", c.x, c.y - size.y / 2, kLostColor, Align::Center);
+        }
         std::string label = r.lost ? r.label + "  LOST" : r.label;
         text_at(FontRole::Small, label, c.x, c.y + label_offset, r.lost ? kLostColor : kWhite, Align::Center);
     }
@@ -357,17 +389,24 @@ struct Renderer::Impl {
     }
 
     void draw_panel_text(const ScenePanel& p, const PanelLayout& l) {
-        const double pad = u(22);
+        const double pad = panel_pad();
         const double left = l.x + pad + u(6);
         const double right = l.x + l.w - pad;
         double y = l.y + pad;
         y += text_at(FontRole::Title, p.title, left, y, kWhite).y + u(4);
         y += text_at(FontRole::Small, p.identity, left, y, kDim).y + u(12);
         y += text_at(FontRole::Body, p.status, left, y, p.lost ? kLostColor : p.accent).y + u(12);
-        for (const auto& [label, value] : p.fields) {
-            double h1 = text_at(FontRole::Body, label, left, y, kDim).y;
-            double h2 = text_at(FontRole::Body, value, right, y, kWhite, Align::Right).y;
-            y += std::max(h1, h2) + u(4);
+        for (std::size_t i = 0; i < p.fields.size(); ++i) {
+            const SceneField& f = p.fields[i];
+            const Color value_color = f.invalid ? kLostColor : kWhite;
+            const double h1 = text_at(FontRole::Body, f.label, left, y, kDim).y;
+            if (i < l.wrapped.size() && l.wrapped[i]) {
+                y += h1;
+                y += text_at(FontRole::Body, f.value, right, y, value_color, Align::Right).y + u(4);
+            } else {
+                const double h2 = text_at(FontRole::Body, f.value, right, y, value_color, Align::Right).y;
+                y += std::max(h1, h2) + u(4);
+            }
         }
         if (!p.footer.empty()) {
             text_at(FontRole::Small, p.footer, left, y + u(8), kDim.with_alpha(0.8f));
@@ -398,6 +437,11 @@ struct Renderer::Impl {
             ny -= measure(FontRole::Body, it->text).y;
             draw_backdropped(FontRole::Body, it->text, width / 2.0, ny, it->color, Align::Center);
             ny -= u(16);
+        }
+
+        if (s.connection_status) {
+            draw_backdropped(FontRole::Body, s.connection_status->text, px_x(s.safe_area.right()) - u(8),
+                             px_y(s.safe_area.top) + u(8), s.connection_status->color, Align::Right);
         }
 
         if (s.global_status) {

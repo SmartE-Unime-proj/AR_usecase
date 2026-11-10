@@ -16,8 +16,9 @@ out-of-range value is a startup error, and the process exits with status 2.
 
 Secrets are never read from the file. Keys named `token`, `jwt`,
 `authorization`, `bearer`, `password` or `secret` are rejected. The bearer
-token is read only from the `BEASTTAGXR_TOKEN` environment variable. Phase 1
-only checks whether that variable is set.
+token is read only from the `BEASTTAGXR_TOKEN` environment variable. It is sent
+only in the `Authorization` header and is never logged. Without it, the HUD runs
+unauthenticated: no requests, unavailable rings, no panels (spec 12.1).
 
 See [`config/beasttagxr.example.json`](../config/beasttagxr.example.json) for a
 complete file.
@@ -52,7 +53,12 @@ complete file.
 | `hud.fullscreen` | true | `--windowed` / `--fullscreen` override it |
 | `hud.hide_cursor` | true | |
 | `hud.font` | `""` | Font file path. Empty searches Fira Sans, Source Sans 3, Liberation Sans, DejaVu Sans and Noto Sans |
-| `network.*` | | Validated now; first used in phase 2. `allow_redirects` must be false |
+| `network.base_url` | `https://example.invalid` | Device service base URL, `scheme://host[:port][/path]`. Also `--base-url`. See [the API](api.md) |
+| `network.request_timeout_ms` | 3000 | Total time per request, 1..30000 |
+| `network.maximum_response_bytes` | 65536 | Larger responses are aborted, 1..65536 |
+| `network.allow_redirects` | false | Must be false; redirects are never followed |
+| `network.verify_certificate` | true | `false` is accepted only with `development_mode` and a loopback host |
+| `network.development_mode` | false | Also `--dev-network`. Permits `http://` and unverified TLS, but only for `localhost`, `127.0.0.0/8` or `[::1]` (spec 12.4) |
 | `logging.level` | `info` | `debug`, `info`, `warn` or `error`. Also `--log-level` |
 | `logging.format` | `json` | Only JSON Lines is supported |
 
@@ -61,13 +67,16 @@ complete file.
 ```text
 beasttagxr [--config PATH] [--camera DEV] [--camera-size WxH] [--camera-fps N]
            [--site ID] [--calibrate] [--windowed|--fullscreen]
-           [--log-level LEVEL] [--require-auth]
+           [--base-url URL] [--dev-network] [--log-level LEVEL] [--require-auth]
 beasttagxr --list-formats [--camera DEV]
 beasttagxr --print-config [--config PATH] [...]
 ```
 
 Exit status: 0 normal exit, 1 runtime or camera failure, 2 usage or
-configuration error.
+configuration error (including a base URL that breaks the HTTPS policy).
+
+`config/beasttagxr.mock.json` is a development configuration for
+`scripts/mock-service.bb`.
 
 ## Logging
 
@@ -79,3 +88,9 @@ Logs are JSON Lines written to stderr, for example:
 
 The calibration result is written to stdout, so it can be redirected
 separately from the logs.
+
+Network records use the `network` and `auth` components: `network_ready`,
+`marker_resolved`, `device_loaded`, `field_invalid`, `request_failed` (with
+`failure`, `http_status`, `error_code`, `correlation_id` and `latency_ms`),
+`refresh_requested`, `token_claims` (subject, issuer, audience and expiry
+only) and `authentication_rejected`.

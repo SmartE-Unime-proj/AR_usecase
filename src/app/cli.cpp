@@ -86,6 +86,15 @@ std::expected<CliOptions, std::string> parse_cli(std::span<const std::string_vie
             if (!v)
                 return std::unexpected(v.error());
             o.log_level = std::string(*v);
+        } else if (arg == "--base-url") {
+            auto v = take_value();
+            if (!v)
+                return std::unexpected(v.error());
+            o.base_url = std::string(*v);
+        } else if (arg == "--dev-network") {
+            if (auto r = no_value(); !r)
+                return std::unexpected(r.error());
+            o.dev_network = true;
         } else if (arg == "--windowed" || arg == "--fullscreen") {
             if (auto r = no_value(); !r)
                 return std::unexpected(r.error());
@@ -132,6 +141,10 @@ void apply_cli_overrides(Config& c, const CliOptions& o) {
         c.logging.level = *o.log_level;
     if (o.fullscreen)
         c.hud.fullscreen = *o.fullscreen;
+    if (o.base_url)
+        c.network.base_url = *o.base_url;
+    if (o.dev_network)
+        c.network.development_mode = true;
 }
 
 std::string cli_usage(std::string_view program) {
@@ -148,6 +161,8 @@ Options:
       --windowed           Open a normal window instead of fullscreen
       --fullscreen         Force borderless fullscreen
       --log-level LEVEL    debug, info, warn, or error
+      --base-url URL       Device service base URL (network.base_url)
+      --dev-network        Allow plain HTTP or unverified TLS to a loopback host
       --require-auth       Fail at startup if BEASTTAGXR_TOKEN is not set
 
 Diagnostics:

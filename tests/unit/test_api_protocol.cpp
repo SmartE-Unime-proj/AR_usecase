@@ -1,0 +1,146 @@
+#include "network/api_protocol.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+using namespace btxr;
+
+namespace {
+
+MarkerId marker() {
+    return {"building-a", "tag36h11", 125};
+}
+
+ApiRequest resolve_request() {
+    return {7, ApiRequestKind::ResolveMarker, marker(), ""};
+}
+
+ApiRequest fetch_request() {
+    return {8, ApiRequestKind::FetchDevice, marker(), "device-91"};
+}
+
+HttpOutcome http(long status, std::string body) {
+    return HttpResponse{status, std::move(body)};
+}
+
+// By value: callers often pass a temporary result.
+ApiFailure failure_of(const ApiResult& r) {
+    REQUIRE(r.failure());
+    return *r.failure();
+}
+
+} // namespace
+
+TEST_CASE("request paths by kind") {
+    CHECK(resolve_request().path() == "/sites/building-a/markers/tag36h11/125");
+    CHECK(fetch_request().path() == "/devices/device-91");
+}
+
+TEST_CASE("a 200 binding response becomes a MarkerBinding result") {
+    auto r = interpret_response(resolve_request(),
+                                http(200, R"({"schema_version":1,"site_id":"building-a","family":"tag36h11",
+                                              "tag_id":125,"device_id":"device-91","binding_version":3})"));
+    CHECK(r.request_id == 7);
+    CHECK(r.kind == ApiRequestKind::ResolveMarker);
+    CHECK(r.marker == marker());
+    CHECK(r.http_status == 200);
+    REQUIRE(std::holds_alternative<MarkerBinding>(r.outcome));
+    CHECK(std::get<MarkerBinding>(r.outcome).device_id == "device-91");
+    CHECK(r.device_id == "device-91");
+}
+
+TEST_CASE("a 200 device response becomes a Device result") {
+    auto r = interpret_response(fetch_request(),
+                                http(200, R"({"schema_version":1,"device_id":"device-91","version":4,
+                                              "status":{"code":"ok","severity":"warning","label":"Hot"}})"));
+    REQUIRE(std::holds_alternative<Device>(r.outcome));
+    CHECK(std::get<Device>(r.outcome).status.severity == Severity::Warning);
+}
+
+TEST_CASE("an invalid 200 body is an invalid response, not transient") {
+    const auto& f = failure_of(interpret_response(fetch_request(), http(200, R"({"schema_version":1})")));
+    CHECK(f.kind == FailureKind::InvalidResponse);
+    CHECK_FALSE(f.transient);
+    CHECK(f.message == "Invalid service response");
+    CHECK_FALSE(f.detail.empty());
+}
+
+TEST_CASE("HTTP status classification") {
+    auto kind = [](long status, const std::string& body = "") {
+        return failure_of(interpret_response(fetch_request(), http(status, body))).kind;
+    };
+    CHECK(kind(401) == FailureKind::Unauthenticated);
+    CHECK(kind(403) == FailureKind::Forbidden);
+    CHECK(kind(404) == FailureKind::NotFound);
+    CHECK(kind(301) == FailureKind::Redirect);
+    CHECK(kind(307) == FailureKind::Redirect);
+    CHECK(kind(400) == FailureKind::Service);
+    CHECK(kind(429) == FailureKind::Service);
+    CHECK(kind(503) == FailureKind::Service);
+    CHECK(kind(204) == FailureKind::InvalidResponse); // Only 200 carries a body we accept.
+}
+
+TEST_CASE("server error messages are shown and correlated") {
+    const auto& f = failure_of(interpret_response(
+        resolve_request(),
+        http(404, R"({"error":{"code":"marker_not_found","message":"Tag 125 is not registered",
+                                                  "retryable":false,"correlation_id":"srv-1"}})")));
+    CHECK(f.kind == FailureKind::NotFound);
+    CHECK(f.http_status == 404);
+    CHECK(f.message == "Tag 125 is not registered");
+    CHECK(f.error_code == "marker_not_found");
+    CHECK(f.correlation_id == "srv-1");
+    CHECK_FALSE(f.transient);
+}
+
+TEST_CASE("generic messages without an error body") {
+    auto message = [](long status) {
+        return failure_of(interpret_response(resolve_request(), http(status, "<html/>"))).message;
+    };
+    CHECK(message(401) == "Authentication rejected");
+    CHECK(message(403) == "Access denied");
+    CHECK(message(404) == "Marker not registered");
+    CHECK(message(302) == "Redirect rejected");
+    CHECK(message(500) == "Service error (HTTP 500)");
+    CHECK(failure_of(interpret_response(fetch_request(), http(404, ""))).message == "Device not found");
+}
+
+TEST_CASE("transient failures") {
+    auto transient = [](long status, const std::string& body = "") {
+        return failure_of(interpret_response(fetch_request(), http(status, body))).transient;
+    };
+    CHECK(transient(429));
+    CHECK(transient(500));
+    CHECK(transient(503));
+    CHECK_FALSE(transient(400));
+    CHECK_FALSE(transient(404));
+    CHECK_FALSE(transient(401));
+    CHECK(transient(409, R"({"error":{"code":"busy","message":"Busy","retryable":true}})"));
+    CHECK_FALSE(transient(503, R"({"error":{"code":"down","message":"Down","retryable":false}})"));
+}
+
+TEST_CASE("transport errors") {
+    auto failure = [](TransportErrorKind k) {
+        return failure_of(interpret_response(fetch_request(), std::unexpected(TransportError{k, "detail"})));
+    };
+    CHECK(failure(TransportErrorKind::Timeout).kind == FailureKind::Timeout);
+    CHECK(failure(TransportErrorKind::Timeout).message == "Service timed out");
+    CHECK(failure(TransportErrorKind::Timeout).transient);
+    CHECK(failure(TransportErrorKind::Connection).kind == FailureKind::Transport);
+    CHECK(failure(TransportErrorKind::Connection).message == "Service unreachable");
+    CHECK(failure(TransportErrorKind::Connection).transient);
+    CHECK(failure(TransportErrorKind::Tls).message == "Secure connection failed");
+    CHECK(failure(TransportErrorKind::ResponseTooLarge).kind == FailureKind::TooLarge);
+    CHECK_FALSE(failure(TransportErrorKind::ResponseTooLarge).transient);
+    CHECK(failure(TransportErrorKind::Connection).detail == "detail");
+}
+
+TEST_CASE("local failures") {
+    auto r = local_failure(fetch_request(), FailureKind::QueueFull, "Request queue full");
+    const auto& f = failure_of(r);
+    CHECK(r.request_id == 8);
+    CHECK(f.kind == FailureKind::QueueFull);
+    CHECK(f.transient);
+    CHECK(f.message == "Request queue full");
+}

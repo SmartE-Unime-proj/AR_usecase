@@ -1,0 +1,187 @@
+#include "network/api_protocol.hpp"
+
+#include "network/api_schema.hpp"
+
+namespace btxr {
+namespace {
+
+ApiResult base_result(const ApiRequest& request) {
+    ApiResult r;
+    r.request_id = request.id;
+    r.kind = request.kind;
+    r.marker = request.marker;
+    r.device_id = request.device_id;
+    return r;
+}
+
+ApiFailure transport_failure(const TransportError& e) {
+    ApiFailure f;
+    f.detail = e.detail;
+    switch (e.kind) {
+    case TransportErrorKind::Timeout:
+        f.kind = FailureKind::Timeout;
+        f.message = "Service timed out";
+        f.transient = true;
+        break;
+    case TransportErrorKind::Connection:
+        f.kind = FailureKind::Transport;
+        f.message = "Service unreachable";
+        f.transient = true;
+        break;
+    case TransportErrorKind::Tls:
+        f.kind = FailureKind::Transport;
+        f.message = "Secure connection failed";
+        f.transient = true;
+        break;
+    case TransportErrorKind::ResponseTooLarge:
+        f.kind = FailureKind::TooLarge;
+        f.message = "Response too large";
+        break;
+    case TransportErrorKind::Cancelled:
+    case TransportErrorKind::Other:
+        f.kind = FailureKind::Transport;
+        f.message = "Service request failed";
+        f.transient = true;
+        break;
+    }
+    return f;
+}
+
+ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response) {
+    ApiFailure f;
+    f.http_status = response.status;
+    const long s = response.status;
+    if (s >= 300 && s < 400) {
+        f.kind = FailureKind::Redirect;
+        f.message = "Redirect rejected";
+    } else if (s == 401) {
+        f.kind = FailureKind::Unauthenticated;
+        f.message = "Authentication rejected";
+    } else if (s == 403) {
+        f.kind = FailureKind::Forbidden;
+        f.message = "Access denied";
+    } else if (s == 404) {
+        f.kind = FailureKind::NotFound;
+        f.message =
+            request.kind == ApiRequestKind::ResolveMarker ? "Marker not registered" : "Device not found";
+    } else if (s >= 200 && s < 300) {
+        f.kind = FailureKind::InvalidResponse;
+        f.message = "Invalid service response";
+    } else {
+        f.kind = FailureKind::Service;
+        f.message = "Service error (HTTP " + std::to_string(s) + ")";
+        f.transient = s == 429 || s >= 500;
+    }
+    f.detail = "HTTP " + std::to_string(s);
+
+    // The structured body refines the message and the retry decision. A 401
+    // stays global whatever the body says.
+    if (auto e = parse_api_error(response.body)) {
+        f.error_code = e->code;
+        f.correlation_id = e->correlation_id;
+        f.detail += " " + e->code;
+        if (f.kind != FailureKind::Unauthenticated && f.kind != FailureKind::Redirect &&
+            !e->message.empty()) {
+            f.message = e->message;
+        }
+        if (f.kind == FailureKind::Service || f.kind == FailureKind::Forbidden ||
+            f.kind == FailureKind::NotFound) {
+            f.transient = e->retryable;
+        }
+    }
+    return f;
+}
+
+} // namespace
+
+std::string ApiRequest::path() const {
+    return kind == ApiRequestKind::ResolveMarker ? marker_path(marker) : device_path(device_id);
+}
+
+std::string_view to_string(ApiRequestKind kind) {
+    switch (kind) {
+    case ApiRequestKind::ResolveMarker:
+        return "resolve_marker";
+    case ApiRequestKind::FetchDevice:
+        return "fetch_device";
+    }
+    return "unknown";
+}
+
+std::string_view to_string(FailureKind kind) {
+    switch (kind) {
+    case FailureKind::Unauthenticated:
+        return "unauthenticated";
+    case FailureKind::Forbidden:
+        return "forbidden";
+    case FailureKind::NotFound:
+        return "not_found";
+    case FailureKind::Timeout:
+        return "timeout";
+    case FailureKind::Transport:
+        return "transport";
+    case FailureKind::Redirect:
+        return "redirect";
+    case FailureKind::TooLarge:
+        return "too_large";
+    case FailureKind::Service:
+        return "service";
+    case FailureKind::InvalidResponse:
+        return "invalid_response";
+    case FailureKind::QueueFull:
+        return "queue_full";
+    }
+    return "unknown";
+}
+
+ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome) {
+    ApiResult r = base_result(request);
+    if (!outcome) {
+        r.outcome = transport_failure(outcome.error());
+        return r;
+    }
+    r.http_status = outcome->status;
+    if (outcome->status != 200) {
+        r.outcome = http_failure(request, *outcome);
+        return r;
+    }
+
+    auto invalid = [&](std::string detail) {
+        ApiFailure f;
+        f.kind = FailureKind::InvalidResponse;
+        f.http_status = 200;
+        f.message = "Invalid service response";
+        f.detail = std::move(detail);
+        return f;
+    };
+    if (request.kind == ApiRequestKind::ResolveMarker) {
+        auto binding = parse_marker_binding(outcome->body, request.marker);
+        if (binding) {
+            r.device_id = binding->device_id;
+            r.outcome = std::move(*binding);
+        } else {
+            r.outcome = invalid(binding.error());
+        }
+    } else {
+        auto device = parse_device(outcome->body, request.device_id);
+        if (device) {
+            r.outcome = std::move(*device);
+        } else {
+            r.outcome = invalid(device.error());
+        }
+    }
+    return r;
+}
+
+ApiResult local_failure(const ApiRequest& request, FailureKind kind, std::string message) {
+    ApiResult r = base_result(request);
+    ApiFailure f;
+    f.kind = kind;
+    f.transient = kind == FailureKind::QueueFull;
+    f.detail = message;
+    f.message = std::move(message);
+    r.outcome = std::move(f);
+    return r;
+}
+
+} // namespace btxr
