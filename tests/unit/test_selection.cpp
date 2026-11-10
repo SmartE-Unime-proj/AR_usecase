@@ -9,7 +9,9 @@ using namespace std::chrono_literals;
 
 namespace {
 
-MarkerId id(int tag) { return {"site", "tag36h11", tag}; }
+MarkerId id(int tag) {
+    return {"site", "tag36h11", tag};
+}
 
 SelectionCandidate cand(int tag, double distance, bool present = true) {
     return {id(tag), distance, present};
@@ -75,7 +77,7 @@ TEST_CASE("challenger timer restarts when the challenger is interrupted") {
     h.step({cand(1, 0.20), cand(2, 0.30)});
     h.step({cand(1, 0.20), cand(2, 0.05)});
     h.step({cand(1, 0.20), cand(2, 0.05)}, 600ms);
-    h.step({cand(1, 0.20), cand(2, 0.25)}, 100ms);  // Interruption.
+    h.step({cand(1, 0.20), cand(2, 0.25)}, 100ms); // Interruption.
     CHECK_FALSE(h.s().challenger);
     h.step({cand(1, 0.20), cand(2, 0.05)}, 100ms);
     h.step({cand(1, 0.20), cand(2, 0.05)}, 900ms);
@@ -88,7 +90,8 @@ TEST_CASE("challenger must be at least ten percent closer") {
     Harness h;
     h.step({cand(1, 0.20), cand(2, 0.30)});
     // 0.185 is closer but by less than 10 percent.
-    for (int i = 0; i < 30; ++i) h.step({cand(1, 0.20), cand(2, 0.185)});
+    for (int i = 0; i < 30; ++i)
+        h.step({cand(1, 0.20), cand(2, 0.185)});
     CHECK(*h.s().selected == id(1));
     CHECK_FALSE(h.s().challenger);
     // 0.18 is exactly 10 percent closer.
@@ -126,7 +129,7 @@ TEST_CASE("dwell resets immediately when the selected marker is lost") {
     CHECK(e.became_lost);
     CHECK(h.s().lost);
     CHECK(h.s().dwell_progress == 0.0);
-    h.step({cand(1, 0.1)});  // Return: dwell restarts now.
+    h.step({cand(1, 0.1)}); // Return: dwell restarts now.
     CHECK_FALSE(h.s().lost);
     h.step({cand(1, 0.1)}, 500ms);
     CHECK(h.s().dwell_progress == doctest::Approx(0.5));

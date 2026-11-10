@@ -18,8 +18,8 @@ struct SelectionConfig {
 
 struct SelectionCandidate {
     MarkerId id;
-    double distance = 0.0;  // center_distance() of the smoothed center.
-    bool present = true;    // false while the marker is not being detected.
+    double distance = 0.0; // center_distance() of the smoothed center.
+    bool present = true;   // false while the marker is not being detected.
 };
 
 struct SelectionState {
@@ -27,7 +27,7 @@ struct SelectionState {
     std::optional<MarkerId> challenger;
     bool lost = false;
     bool panel_open = false;
-    double dwell_progress = 0.0;  // 0..1, meaningful while the panel is closed.
+    double dwell_progress = 0.0; // 0..1, meaningful while the panel is closed.
 };
 
 struct SelectionEvents {

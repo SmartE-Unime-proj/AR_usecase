@@ -26,24 +26,23 @@ void add_calibration_overlay(const SceneInputs& in, Scene& s) {
     Vec2 a = map_to_hud({0.0, 0.0}, m);
     Vec2 b = map_to_hud({1.0, 1.0}, m);
     s.preview = ScenePreview{
-        Rect{std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x), std::abs(b.y - a.y)},
-        m.flip_x};
+        Rect{std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x), std::abs(b.y - a.y)}, m.flip_x};
 
     s.info_lines.push_back("CALIBRATION  -  nominal distance " + format("%.1f m", m.nominal_distance_m));
     s.info_lines.push_back(format("scale %.3f   offset (%.3f, %.3f)   flip_x %s", m.scale, m.offset.x,
                                   m.offset.y, m.flip_x ? "on" : "off"));
     if (in.tracks.empty()) {
-        s.info_lines.push_back("No calibration tag detected");
+        s.info_lines.emplace_back("No calibration tag detected");
     }
     for (const Track* t : in.tracks) {
         Vec2 hud = map_to_hud(t->center_norm, m);
-        s.info_lines.push_back(format("tag %d: camera (%.0f, %.0f) px  norm (%.3f, %.3f)  hud (%.3f, %.3f)",
-                                      t->id.tag_id, t->center_px.x, t->center_px.y, t->center_norm.x,
-                                      t->center_norm.y, hud.x, hud.y));
+        s.info_lines.emplace_back(
+            format("tag %d: camera (%.0f, %.0f) px  norm (%.3f, %.3f)  hud (%.3f, %.3f)", t->id.tag_id,
+                   t->center_px.x, t->center_px.y, t->center_norm.x, t->center_norm.y, hud.x, hud.y));
     }
-    s.info_lines.push_back(in.camera_description);
-    s.info_lines.push_back("Arrows: offset   Shift+Left/Right: scale   F: flip   R: reset   "
-                           "Enter: accept   Esc: cancel");
+    s.info_lines.emplace_back(in.camera_description);
+    s.info_lines.emplace_back("Arrows: offset   Shift+Left/Right: scale   F: flip   R: reset   "
+                              "Enter: accept   Esc: cancel");
 }
 
 } // namespace
@@ -69,14 +68,16 @@ Scene build_scene(const SceneInputs& in) {
 
         if (auto arrow = offscreen_arrow(hud, in.mapping.safe_area, in.aspect)) {
             s.arrows.push_back({arrow->position, arrow->angle_rad, label, base, selected, lost});
-            if (selected) selected_position = arrow->position;
+            if (selected)
+                selected_position = arrow->position;
         } else {
             SceneRing ring{hud, label, base, selected, lost, std::nullopt};
             if (selected && !sel.panel_open && !sel.lost && !calibrating) {
                 ring.dwell_progress = sel.dwell_progress;
             }
             s.rings.push_back(std::move(ring));
-            if (selected) selected_position = hud;
+            if (selected)
+                selected_position = hud;
         }
     }
 

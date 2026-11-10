@@ -21,18 +21,18 @@ struct CameraRequest {
 };
 
 struct CameraMode {
-    std::string pixel_format;  // "YUYV", "UYVY", "YVYU" or "VYUY"
+    std::string pixel_format; // "YUYV", "UYVY", "YVYU" or "VYUY"
     int width = 0;
     int height = 0;
-    std::vector<double> frame_rates;  // Empty when the driver does not enumerate them.
-    bool stepwise = false;            // Any size up to width x height may be requested.
+    std::vector<double> frame_rates; // Empty when the driver does not enumerate them.
+    bool stepwise = false;           // Any size up to width x height may be requested.
 };
 
 struct CameraFormat {
     std::string pixel_format;
     int width = 0;
     int height = 0;
-    double fps = 0.0;  // 0 when unknown.
+    double fps = 0.0; // 0 when unknown.
     std::string card;
     std::string driver;
 };

@@ -37,9 +37,8 @@ public:
         for (const auto& [key, value] : obj_.items()) {
             for (const char* secret : kSecretKeys) {
                 if (key == secret) {
-                    throw ConfigError{key_path(key) +
-                                      ": secrets are not accepted in the configuration file; "
-                                      "use the BEASTTAGXR_TOKEN environment variable"};
+                    throw ConfigError{key_path(key) + ": secrets are not accepted in the configuration file; "
+                                                      "use the BEASTTAGXR_TOKEN environment variable"};
                 }
             }
             bool found = false;
@@ -58,32 +57,38 @@ public:
 
     void read(const char* key, std::string& out) const {
         if (const json* v = find(key)) {
-            if (!v->is_string()) throw type_error(key, "a string");
+            if (!v->is_string())
+                throw type_error(key, "a string");
             out = v->get<std::string>();
         }
     }
 
     void read(const char* key, bool& out) const {
         if (const json* v = find(key)) {
-            if (!v->is_boolean()) throw type_error(key, "a boolean");
+            if (!v->is_boolean())
+                throw type_error(key, "a boolean");
             out = v->get<bool>();
         }
     }
 
     void read(const char* key, int& out) const {
         if (const json* v = find(key)) {
-            if (!v->is_number_integer()) throw type_error(key, "an integer");
+            if (!v->is_number_integer())
+                throw type_error(key, "an integer");
             auto value = v->get<std::int64_t>();
-            if (value < INT32_MIN || value > INT32_MAX) throw type_error(key, "a 32-bit integer");
+            if (value < INT32_MIN || value > INT32_MAX)
+                throw type_error(key, "a 32-bit integer");
             out = static_cast<int>(value);
         }
     }
 
     void read(const char* key, double& out) const {
         if (const json* v = find(key)) {
-            if (!v->is_number()) throw type_error(key, "a number");
+            if (!v->is_number())
+                throw type_error(key, "a number");
             out = v->get<double>();
-            if (!std::isfinite(out)) throw type_error(key, "a finite number");
+            if (!std::isfinite(out))
+                throw type_error(key, "a finite number");
         }
     }
 
@@ -141,8 +146,7 @@ private:
 };
 
 void read_config(const Reader& root, Config& c) {
-    root.check_keys({"site_id", "camera", "detection", "selection", "mapping", "hud", "network",
-                     "logging"});
+    root.check_keys({"site_id", "camera", "detection", "selection", "mapping", "hud", "network", "logging"});
     root.read("site_id", c.site_id);
 
     if (root.has("camera")) {
@@ -158,8 +162,8 @@ void read_config(const Reader& root, Config& c) {
         Reader r = root.child("detection");
         r.check_keys({"family", "confirmation_hits", "confirmation_window", "lost_grace_ms",
                       "track_expiry_ms", "maximum_active_markers", "minimum_decision_margin",
-                      "maximum_hamming", "position_smoothing_alpha", "threads", "quad_decimate",
-                      "quad_sigma", "refine_edges"});
+                      "maximum_hamming", "position_smoothing_alpha", "threads", "quad_decimate", "quad_sigma",
+                      "refine_edges"});
         auto& d = c.detection;
         r.read("family", d.family);
         r.read("confirmation_hits", d.confirmation_hits);
@@ -219,11 +223,13 @@ void read_config(const Reader& root, Config& c) {
 }
 
 bool unit_rect(const Rect& r) {
-    return r.left >= 0.0 && r.top >= 0.0 && r.width > 0.0 && r.height > 0.0 &&
-           r.right() <= 1.0 + 1e-9 && r.bottom() <= 1.0 + 1e-9;
+    return r.left >= 0.0 && r.top >= 0.0 && r.width > 0.0 && r.height > 0.0 && r.right() <= 1.0 + 1e-9 &&
+           r.bottom() <= 1.0 + 1e-9;
 }
 
-json rect_json(const Rect& r) { return json::array({r.left, r.top, r.width, r.height}); }
+json rect_json(const Rect& r) {
+    return json::array({r.left, r.top, r.width, r.height});
+}
 
 json mapping_json(const MappingConfig& m) {
     return {{"hud_safe_area", rect_json(m.safe_area)},
@@ -273,64 +279,84 @@ std::expected<void, std::string> validate(const Config& c) {
     if (!is_valid_scope_token(c.site_id)) {
         return fail("site_id must match [A-Za-z0-9._-]{1,64}");
     }
-    if (c.camera.device.empty()) return fail("camera.device must not be empty");
-    if (c.camera.width <= 0 || c.camera.height <= 0) return fail("camera size must be positive");
-    if (c.camera.fps <= 0 || c.camera.fps > 240) return fail("camera.fps must be in 1..240");
-    if (!unit_rect(c.camera.roi)) return fail("camera.roi must lie within [0, 1]");
+    if (c.camera.device.empty())
+        return fail("camera.device must not be empty");
+    if (c.camera.width <= 0 || c.camera.height <= 0)
+        return fail("camera size must be positive");
+    if (c.camera.fps <= 0 || c.camera.fps > 240)
+        return fail("camera.fps must be in 1..240");
+    if (!unit_rect(c.camera.roi))
+        return fail("camera.roi must lie within [0, 1]");
 
     const auto& d = c.detection;
-    if (!is_valid_scope_token(d.family)) return fail("detection.family is invalid");
+    if (!is_valid_scope_token(d.family))
+        return fail("detection.family is invalid");
     if (d.confirmation_window < 1 || d.confirmation_window > 32) {
         return fail("detection.confirmation_window must be in 1..32");
     }
     if (d.confirmation_hits < 1 || d.confirmation_hits > d.confirmation_window) {
         return fail("detection.confirmation_hits must be in 1..confirmation_window");
     }
-    if (d.lost_grace_ms < 0) return fail("detection.lost_grace_ms must be non-negative");
-    if (d.track_expiry_ms < 0) return fail("detection.track_expiry_ms must be non-negative");
+    if (d.lost_grace_ms < 0)
+        return fail("detection.lost_grace_ms must be non-negative");
+    if (d.track_expiry_ms < 0)
+        return fail("detection.track_expiry_ms must be non-negative");
     if (d.maximum_active_markers < 1 || d.maximum_active_markers > 5) {
         return fail("detection.maximum_active_markers must be in 1..5");
     }
-    if (d.minimum_decision_margin < 0.0) return fail("detection.minimum_decision_margin must be >= 0");
+    if (d.minimum_decision_margin < 0.0)
+        return fail("detection.minimum_decision_margin must be >= 0");
     if (d.maximum_hamming < 0 || d.maximum_hamming > 2) {
         return fail("detection.maximum_hamming must be in 0..2");
     }
     if (d.position_smoothing_alpha <= 0.0 || d.position_smoothing_alpha > 1.0) {
         return fail("detection.position_smoothing_alpha must be in (0, 1]");
     }
-    if (d.threads < 1 || d.threads > 64) return fail("detection.threads must be in 1..64");
+    if (d.threads < 1 || d.threads > 64)
+        return fail("detection.threads must be in 1..64");
     if (d.quad_decimate < 1.0 || d.quad_decimate > 8.0) {
         return fail("detection.quad_decimate must be in 1..8");
     }
-    if (d.quad_sigma < 0.0) return fail("detection.quad_sigma must be >= 0");
+    if (d.quad_sigma < 0.0)
+        return fail("detection.quad_sigma must be >= 0");
 
     const auto& s = c.selection;
-    if (s.switch_delay_ms < 0) return fail("selection.switch_delay_ms must be non-negative");
-    if (s.dwell_ms < 0) return fail("selection.dwell_ms must be non-negative");
+    if (s.switch_delay_ms < 0)
+        return fail("selection.switch_delay_ms must be non-negative");
+    if (s.dwell_ms < 0)
+        return fail("selection.dwell_ms must be non-negative");
     if (s.challenger_improvement_ratio < 0.0 || s.challenger_improvement_ratio >= 1.0) {
         return fail("selection.challenger_improvement_ratio must be in [0, 1)");
     }
 
     const auto& m = c.mapping;
-    if (!unit_rect(m.safe_area)) return fail("mapping.hud_safe_area must lie within [0, 1]");
-    if (m.scale <= 0.0) return fail("mapping.scale must be positive");
-    if (m.nominal_distance_m <= 0.0) return fail("mapping.nominal_distance_m must be positive");
+    if (!unit_rect(m.safe_area))
+        return fail("mapping.hud_safe_area must lie within [0, 1]");
+    if (m.scale <= 0.0)
+        return fail("mapping.scale must be positive");
+    if (m.nominal_distance_m <= 0.0)
+        return fail("mapping.nominal_distance_m must be positive");
 
-    if (c.hud.ui_scale < 0.25 || c.hud.ui_scale > 4.0) return fail("hud.ui_scale must be in 0.25..4");
+    if (c.hud.ui_scale < 0.25 || c.hud.ui_scale > 4.0)
+        return fail("hud.ui_scale must be in 0.25..4");
     for (float v : {c.hud.background.r, c.hud.background.g, c.hud.background.b, c.hud.background.a}) {
-        if (v < 0.0f || v > 1.0f) return fail("hud.background components must be in [0, 1]");
+        if (v < 0.0f || v > 1.0f)
+            return fail("hud.background components must be in [0, 1]");
     }
 
-    if (c.network.request_timeout_ms <= 0) return fail("network.request_timeout_ms must be positive");
+    if (c.network.request_timeout_ms <= 0)
+        return fail("network.request_timeout_ms must be positive");
     if (c.network.maximum_response_bytes <= 0) {
         return fail("network.maximum_response_bytes must be positive");
     }
-    if (c.network.allow_redirects) return fail("network.allow_redirects is not supported");
+    if (c.network.allow_redirects)
+        return fail("network.allow_redirects is not supported");
 
     if (!log::parse_level(c.logging.level)) {
         return fail("logging.level must be one of debug, info, warn, error");
     }
-    if (c.logging.format != "json") return fail("logging.format must be \"json\"");
+    if (c.logging.format != "json")
+        return fail("logging.format must be \"json\"");
     return {};
 }
 
@@ -366,8 +392,7 @@ std::string to_json(const Config& c, int indent) {
         {"hud",
          {{"ui_scale", c.hud.ui_scale},
           {"background",
-           json::array({c.hud.background.r, c.hud.background.g, c.hud.background.b,
-                        c.hud.background.a})},
+           json::array({c.hud.background.r, c.hud.background.g, c.hud.background.b, c.hud.background.a})},
           {"fullscreen", c.hud.fullscreen},
           {"hide_cursor", c.hud.hide_cursor},
           {"font", c.hud.font}}},

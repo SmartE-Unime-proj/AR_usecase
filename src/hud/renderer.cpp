@@ -85,7 +85,8 @@ std::expected<GLuint, std::string> compile(GLenum type, const char* source) {
 
 std::expected<GLuint, std::string> link(const char* vs_src, const char* fs_src) {
     auto vs = compile(GL_VERTEX_SHADER, vs_src);
-    if (!vs) return std::unexpected(vs.error());
+    if (!vs)
+        return std::unexpected(vs.error());
     auto fs = compile(GL_FRAGMENT_SHADER, fs_src);
     if (!fs) {
         glDeleteShader(*vs);
@@ -116,14 +117,15 @@ struct Renderer::Impl {
 
     GLuint color_program = 0, texture_program = 0;
     GLuint color_vao = 0, color_vbo = 0, texture_vao = 0, texture_vbo = 0;
-    GLint color_viewport = -1, texture_viewport = -1, texture_tint = -1, texture_gray = -1, texture_sampler = -1;
+    GLint color_viewport = -1, texture_viewport = -1, texture_tint = -1, texture_gray = -1,
+          texture_sampler = -1;
 
     GLuint preview_texture = 0;
     int preview_width = 0, preview_height = 0;
 
     std::vector<ColorVertex> batch;
     float width = 1.0f, height = 1.0f;
-    float unit = 1.0f;  // One thousandth of the display height, times ui_scale.
+    float unit = 1.0f; // One thousandth of the display height, times ui_scale.
     int font_height = 0;
 
     ~Impl() {
@@ -173,14 +175,16 @@ struct Renderer::Impl {
     void line(Vec2 a, Vec2 b, double w, Color color) {
         Vec2 d = b - a;
         double len = length(d);
-        if (len < 1e-3) return;
+        if (len < 1e-3)
+            return;
         Vec2 n{-d.y / len * w / 2, d.x / len * w / 2};
         quad(a + n, b + n, b - n, a - n, color);
     }
 
     // Annulus sector; angles in radians, clockwise on screen (y down).
     void arc(Vec2 c, double radius, double thickness, double start, double sweep, Color color) {
-        const int segments = std::max(8, static_cast<int>(std::ceil(std::abs(sweep) / (2 * std::numbers::pi) * 72)));
+        const int segments =
+            std::max(8, static_cast<int>(std::ceil(std::abs(sweep) / (2 * std::numbers::pi) * 72)));
         const double r0 = radius - thickness / 2, r1 = radius + thickness / 2;
         for (int i = 0; i < segments; ++i) {
             double a0 = start + sweep * i / segments;
@@ -203,20 +207,22 @@ struct Renderer::Impl {
     }
 
     void flush() {
-        if (batch.empty()) return;
+        if (batch.empty())
+            return;
         glUseProgram(color_program);
         glUniform2f(color_viewport, width, height);
         glBindVertexArray(color_vao);
         glBindBuffer(GL_ARRAY_BUFFER, color_vbo);
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch.size() * sizeof(ColorVertex)), batch.data(),
-                     GL_STREAM_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch.size() * sizeof(ColorVertex)),
+                     batch.data(), GL_STREAM_DRAW);
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch.size()));
         batch.clear();
     }
 
     // ---- textures -------------------------------------------------------
 
-    void textured_quad(GLuint tex, double x, double y, double w, double h, Color tint, bool gray, bool mirrored) {
+    void textured_quad(GLuint tex, double x, double y, double w, double h, Color tint, bool gray,
+                       bool mirrored) {
         flush();
         const float u0 = mirrored ? 1.0f : 0.0f, u1 = mirrored ? 0.0f : 1.0f;
         const float x0 = static_cast<float>(x), y0 = static_cast<float>(y);
@@ -239,9 +245,11 @@ struct Renderer::Impl {
     }
 
     // Draws text with its top edge at y. Returns the drawn size.
-    Vec2 text_at(FontRole role, std::string_view s, double x, double y, Color color, Align align = Align::Left) {
+    Vec2 text_at(FontRole role, std::string_view s, double x, double y, Color color,
+                 Align align = Align::Left) {
         TextTexture t = text->get(role, s);
-        if (!t.texture) return {0, 0};
+        if (!t.texture)
+            return {0, 0};
         double left = align == Align::Left ? x : align == Align::Center ? x - t.width / 2.0 : x - t.width;
         textured_quad(t.texture, std::round(left), std::round(y), t.width, t.height, color, false, false);
         return {static_cast<double>(t.width), static_cast<double>(t.height)};
@@ -279,7 +287,8 @@ struct Renderer::Impl {
         for (const auto& [label, value] : p.fields) {
             h += std::max(measure(FontRole::Body, label).y, measure(FontRole::Body, value).y) + u(4);
         }
-        if (!p.footer.empty()) h += u(8) + measure(FontRole::Small, p.footer).y;
+        if (!p.footer.empty())
+            h += u(8) + measure(FontRole::Small, p.footer).y;
         h += pad;
         const double w = std::min<double>(u(660), width * 0.9);
         return {(width - w) / 2.0, px_y(safe.top) + u(8), w, h};
@@ -288,7 +297,8 @@ struct Renderer::Impl {
     // ---- scene parts ----------------------------------------------------
 
     void draw_preview(const ScenePreview& p) {
-        if (!preview_texture) return;
+        if (!preview_texture)
+            return;
         Vec2 tl = px({p.hud_rect.left, p.hud_rect.top});
         textured_quad(preview_texture, tl.x, tl.y, p.hud_rect.width * width, p.hud_rect.height * height,
                       {0.55f, 0.55f, 0.55f, 1.0f}, true, p.mirrored);
@@ -327,7 +337,8 @@ struct Renderer::Impl {
             Vec2 base = tip - dir * size;
             triangle(tip, base + perp * (size * 0.55), base - perp * (size * 0.55), c);
         };
-        if (a.selected) arrow(u(40), kWhite.with_alpha(0.85f));
+        if (a.selected)
+            arrow(u(40), kWhite.with_alpha(0.85f));
         arrow(u(32), color);
         flush();
         const Vec2 label_pos = tip - dir * u(60);
@@ -365,7 +376,8 @@ struct Renderer::Impl {
 
     void draw_backdropped(FontRole role, const std::string& s, double x, double y, Color color, Align align) {
         Vec2 size = measure(role, s);
-        if (size.x <= 0) return;
+        if (size.x <= 0)
+            return;
         const double m = u(8);
         double left = align == Align::Left ? x : align == Align::Center ? x - size.x / 2 : x - size.x;
         rect(left - m, y - m / 2, size.x + 2 * m, size.y + m, kBackdrop);
@@ -402,14 +414,17 @@ std::expected<std::unique_ptr<Renderer>, std::string> Renderer::create(const std
     impl->ui_scale = ui_scale;
 
     auto text = TextRenderer::create(font_path);
-    if (!text) return std::unexpected(text.error());
+    if (!text)
+        return std::unexpected(text.error());
     impl->text = std::move(*text);
 
     auto color_program = link(kColorVertex, kColorFragment);
-    if (!color_program) return std::unexpected(color_program.error());
+    if (!color_program)
+        return std::unexpected(color_program.error());
     impl->color_program = *color_program;
     auto texture_program = link(kTextureVertex, kTextureFragment);
-    if (!texture_program) return std::unexpected(texture_program.error());
+    if (!texture_program)
+        return std::unexpected(texture_program.error());
     impl->texture_program = *texture_program;
 
     impl->color_viewport = glGetUniformLocation(impl->color_program, "u_viewport");
@@ -435,7 +450,8 @@ std::expected<std::unique_ptr<Renderer>, std::string> Renderer::create(const std
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(2 * sizeof(float)));
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
+                          reinterpret_cast<void*>(2 * sizeof(float)));
     glBindVertexArray(0);
 
     return std::unique_ptr<Renderer>(new Renderer(std::move(impl)));
@@ -444,14 +460,17 @@ std::expected<std::unique_ptr<Renderer>, std::string> Renderer::create(const std
 Renderer::Renderer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Renderer::~Renderer() = default;
 
-const std::string& Renderer::font_path() const { return impl_->text->font_path(); }
+const std::string& Renderer::font_path() const {
+    return impl_->text->font_path();
+}
 
 void Renderer::upload_preview(const GrayFrame& frame, const Rect& roi_px) {
     const int x0 = std::clamp(static_cast<int>(roi_px.left), 0, frame.width);
     const int y0 = std::clamp(static_cast<int>(roi_px.top), 0, frame.height);
     const int w = std::clamp(static_cast<int>(roi_px.width), 0, frame.width - x0);
     const int h = std::clamp(static_cast<int>(roi_px.height), 0, frame.height - y0);
-    if (w <= 0 || h <= 0 || frame.pixels.empty()) return;
+    if (w <= 0 || h <= 0 || frame.pixels.empty())
+        return;
 
     Impl& m = *impl_;
     if (!m.preview_texture) {
@@ -518,8 +537,10 @@ void Renderer::render(const Scene& s, int width_px, int height_px) {
     }
 
     // 3. Marker rings and arrows.
-    for (const SceneRing& r : s.rings) m.draw_ring(r);
-    for (const SceneArrow& a : s.arrows) m.draw_arrow(a);
+    for (const SceneRing& r : s.rings)
+        m.draw_ring(r);
+    for (const SceneArrow& a : s.arrows)
+        m.draw_arrow(a);
 
     // 4-5. Panel background, then text.
     if (panel) {

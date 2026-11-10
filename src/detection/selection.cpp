@@ -13,8 +13,7 @@ const SelectionCandidate* closest_present(std::span<const SelectionCandidate> ca
             continue;
         }
         // Ties are broken by identity so that the result is deterministic.
-        if (!best || c.distance < best->distance ||
-            (c.distance == best->distance && c.id < best->id)) {
+        if (!best || c.distance < best->distance || (c.distance == best->distance && c.id < best->id)) {
             best = &c;
         }
     }
@@ -32,8 +31,7 @@ void SelectionController::select(const MarkerId& id, TimePoint now) {
     dwell_start_ = now;
 }
 
-SelectionEvents SelectionController::update(TimePoint now,
-                                            std::span<const SelectionCandidate> candidates) {
+SelectionEvents SelectionController::update(TimePoint now, std::span<const SelectionCandidate> candidates) {
     SelectionEvents events;
 
     const SelectionCandidate* current = nullptr;

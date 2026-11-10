@@ -26,8 +26,8 @@ Vec2 normalize_to_roi(Vec2 camera_px, const Rect& roi_px);
 Vec2 map_to_hud(Vec2 normalized, const MappingConfig& mapping);
 
 struct OffscreenArrow {
-    Vec2 position;     // On the safe-area boundary, normalized HUD coordinates.
-    double angle_rad;  // Screen-space direction (pixels, y down) toward the target.
+    Vec2 position;    // On the safe-area boundary, normalized HUD coordinates.
+    double angle_rad; // Screen-space direction (pixels, y down) toward the target.
 };
 
 // Returns nullopt when `hud` lies within the safe area. Otherwise returns an

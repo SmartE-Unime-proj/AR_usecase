@@ -36,7 +36,8 @@ constexpr Yuv422Layout kLayouts[] = {
 
 const Yuv422Layout* find_layout(std::uint32_t fourcc) {
     for (const auto& l : kLayouts) {
-        if (l.fourcc == fourcc) return &l;
+        if (l.fourcc == fourcc)
+            return &l;
     }
     return nullptr;
 }
@@ -49,7 +50,9 @@ int xioctl(int fd, unsigned long request, void* arg) {
     return r;
 }
 
-std::string errno_message(const std::string& what) { return what + ": " + std::strerror(errno); }
+std::string errno_message(const std::string& what) {
+    return what + ": " + std::strerror(errno);
+}
 
 struct Size {
     int width;
@@ -63,11 +66,13 @@ std::vector<Size> frame_sizes(int fd, std::uint32_t fourcc) {
     fs.pixel_format = fourcc;
     for (fs.index = 0; xioctl(fd, VIDIOC_ENUM_FRAMESIZES, &fs) == 0; ++fs.index) {
         if (fs.type == V4L2_FRMSIZE_TYPE_DISCRETE) {
-            sizes.push_back({static_cast<int>(fs.discrete.width), static_cast<int>(fs.discrete.height), false});
+            sizes.push_back(
+                {static_cast<int>(fs.discrete.width), static_cast<int>(fs.discrete.height), false});
         } else {
             // Stepwise or continuous: report the maximum; any requested size
             // is passed to S_FMT, which adjusts it to the nearest supported.
-            sizes.push_back({static_cast<int>(fs.stepwise.max_width), static_cast<int>(fs.stepwise.max_height), true});
+            sizes.push_back(
+                {static_cast<int>(fs.stepwise.max_width), static_cast<int>(fs.stepwise.max_height), true});
             break;
         }
     }
@@ -96,7 +101,8 @@ std::vector<CameraMode> enumerate_modes(int fd) {
     desc.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     for (desc.index = 0; xioctl(fd, VIDIOC_ENUM_FMT, &desc) == 0; ++desc.index) {
         const Yuv422Layout* layout = find_layout(desc.pixelformat);
-        if (!layout) continue;
+        if (!layout)
+            continue;
         for (Size s : frame_sizes(fd, desc.pixelformat)) {
             modes.push_back({layout->name, s.width, s.height,
                              frame_rates(fd, desc.pixelformat, s.width, s.height), s.stepwise});
@@ -107,7 +113,8 @@ std::vector<CameraMode> enumerate_modes(int fd) {
 
 std::uint32_t fourcc_of(const std::string& name) {
     for (const auto& l : kLayouts) {
-        if (name == l.name) return l.fourcc;
+        if (name == l.name)
+            return l.fourcc;
     }
     return 0;
 }
@@ -115,10 +122,12 @@ std::uint32_t fourcc_of(const std::string& name) {
 // Prefers the exact requested size (in layout preference order), otherwise
 // the mode whose area is closest to the request.
 std::optional<CameraMode> choose_mode(const std::vector<CameraMode>& modes, const CameraRequest& req) {
-    if (modes.empty()) return std::nullopt;
+    if (modes.empty())
+        return std::nullopt;
     for (const auto& layout : kLayouts) {
         for (const auto& m : modes) {
-            if (m.pixel_format != layout.name) continue;
+            if (m.pixel_format != layout.name)
+                continue;
             if (m.width == req.width && m.height == req.height) {
                 return m;
             }
@@ -161,7 +170,8 @@ int open_device(const std::string& path, std::string& error) {
 std::expected<std::vector<CameraMode>, std::string> V4l2Camera::list_modes(const std::string& device) {
     std::string error;
     int fd = open_device(device, error);
-    if (fd < 0) return std::unexpected(error);
+    if (fd < 0)
+        return std::unexpected(error);
     auto modes = enumerate_modes(fd);
     ::close(fd);
     return modes;
@@ -171,7 +181,8 @@ std::expected<std::unique_ptr<V4l2Camera>, std::string> V4l2Camera::open(const C
     std::unique_ptr<V4l2Camera> cam(new V4l2Camera());
     std::string error;
     cam->fd_ = open_device(req.device, error);
-    if (cam->fd_ < 0) return std::unexpected(error);
+    if (cam->fd_ < 0)
+        return std::unexpected(error);
     const int fd = cam->fd_;
 
     v4l2_capability cap{};
@@ -210,7 +221,8 @@ std::expected<std::unique_ptr<V4l2Camera>, std::string> V4l2Camera::open(const C
         parm.parm.capture.timeperframe.numerator = 1;
         parm.parm.capture.timeperframe.denominator = static_cast<std::uint32_t>(req.fps);
         if (xioctl(fd, VIDIOC_S_PARM, &parm) < 0) {
-            log::warn("capture", "frame_rate_not_set", {{"requested_fps", req.fps}, {"error", std::strerror(errno)}});
+            log::warn("capture", "frame_rate_not_set",
+                      {{"requested_fps", req.fps}, {"error", std::strerror(errno)}});
         }
     }
     parm = {};
@@ -274,8 +286,10 @@ std::expected<bool, std::string> V4l2Camera::poll(GrayFrame& out) {
         b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         b.memory = V4L2_MEMORY_MMAP;
         if (xioctl(fd_, VIDIOC_DQBUF, &b) < 0) {
-            if (errno == EAGAIN) break;
-            if (errno == EIO) continue;  // Transient; the buffer was requeued by the driver.
+            if (errno == EAGAIN)
+                break;
+            if (errno == EIO)
+                continue; // Transient; the buffer was requeued by the driver.
             return std::unexpected(errno_message("camera capture failed"));
         }
         if (b.flags & V4L2_BUF_FLAG_ERROR) {
@@ -294,7 +308,8 @@ std::expected<bool, std::string> V4l2Camera::poll(GrayFrame& out) {
 
     const int w = format_.width;
     const int h = format_.height;
-    const std::size_t needed = static_cast<std::size_t>(bytes_per_line_) * (h - 1) + static_cast<std::size_t>(w) * 2;
+    const std::size_t needed =
+        static_cast<std::size_t>(bytes_per_line_) * (h - 1) + static_cast<std::size_t>(w) * 2;
     const Buffer& buf = buffers_.at(newest->index);
     const bool complete = newest->bytesused >= needed && buf.length >= needed;
     if (complete) {
@@ -307,7 +322,7 @@ std::expected<bool, std::string> V4l2Camera::poll(GrayFrame& out) {
             const std::uint8_t* row = src + static_cast<std::size_t>(y) * bytes_per_line_ + luma;
             std::uint8_t* dst = out.pixels.data() + static_cast<std::size_t>(y) * w;
             for (int x = 0; x < w; ++x) {
-                dst[x] = row[2 * x];
+                dst[x] = row[static_cast<std::size_t>(x) * 2];
             }
         }
         out.sequence = ++sequence_;

@@ -18,11 +18,11 @@ struct SceneRing {
     Color color;
     bool selected = false;
     bool lost = false;
-    std::optional<double> dwell_progress;  // 0..1, drawn as a radial arc.
+    std::optional<double> dwell_progress; // 0..1, drawn as a radial arc.
 };
 
 struct SceneArrow {
-    Vec2 position;   // On the safe-area boundary.
+    Vec2 position; // On the safe-area boundary.
     double angle_rad = 0.0;
     std::string label;
     Color color;
@@ -46,8 +46,8 @@ struct SceneNotification {
 };
 
 struct ScenePreview {
-    Rect hud_rect;          // Where the detection ROI appears in HUD space.
-    bool mirrored = false;  // Horizontal flip.
+    Rect hud_rect;         // Where the detection ROI appears in HUD space.
+    bool mirrored = false; // Horizontal flip.
 };
 
 struct Scene {
@@ -62,7 +62,7 @@ struct Scene {
     std::vector<SceneArrow> arrows;
     std::optional<ScenePanel> panel;
 
-    std::vector<std::string> info_lines;  // Diagnostics, bottom-left.
+    std::vector<std::string> info_lines; // Diagnostics, bottom-left.
     std::vector<SceneNotification> notifications;
     std::optional<SceneNotification> global_status;
 };

@@ -14,7 +14,7 @@ namespace btxr {
 enum class FontRole { Small, Body, Title };
 
 struct TextTexture {
-    unsigned int texture = 0;  // GL_RGBA, white glyphs with alpha coverage.
+    unsigned int texture = 0; // GL_RGBA, white glyphs with alpha coverage.
     int width = 0;
     int height = 0;
 };

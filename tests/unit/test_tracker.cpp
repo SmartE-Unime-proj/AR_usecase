@@ -119,11 +119,12 @@ TEST_CASE("confirmed markers expire after track_expiry without observations") {
     REQUIRE(h.confirmed(1));
 
     // Absent from the window but not yet expired: still confirmed, not present.
-    for (int i = 0; i < 3; ++i) h.frame({}, 100ms);
+    for (int i = 0; i < 3; ++i)
+        h.frame({}, 100ms);
     REQUIRE(h.exists(1));
     CHECK_FALSE(h.tracker.find({"site", "tag36h11", 1})->present);
 
-    auto e = h.frame({}, 250ms);  // 550 ms since the last observation.
+    auto e = h.frame({}, 250ms); // 550 ms since the last observation.
     REQUIRE(e.expired.size() == 1);
     CHECK_FALSE(h.exists(1));
 }
@@ -176,7 +177,8 @@ TEST_CASE("capacity keeps at most five confirmed markers, preferring the center"
     CHECK(e.capacity_exceeded);
     CHECK(e.eligible_count == 7);
     CHECK(h.tracker.confirmed_tracks().size() == 5);
-    for (int i = 0; i < 5; ++i) CHECK(h.confirmed(i));
+    for (int i = 0; i < 5; ++i)
+        CHECK(h.confirmed(i));
     CHECK_FALSE(h.confirmed(5));
     CHECK_FALSE(h.confirmed(6));
 }

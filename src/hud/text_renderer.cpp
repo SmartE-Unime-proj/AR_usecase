@@ -43,7 +43,8 @@ struct TextRenderer::Impl {
     ~Impl() {
         clear();
         for (TTF_Font* f : fonts) {
-            if (f) TTF_CloseFont(f);
+            if (f)
+                TTF_CloseFont(f);
         }
         TTF_Quit();
     }
@@ -116,7 +117,8 @@ TextTexture TextRenderer::get(FontRole role, std::string_view text) {
     }
 
     TTF_Font* font = impl_->fonts[static_cast<std::size_t>(role)];
-    SDL_Surface* rendered = TTF_RenderText_Blended(font, clean.c_str(), clean.size(), SDL_Color{255, 255, 255, 255});
+    SDL_Surface* rendered =
+        TTF_RenderText_Blended(font, clean.c_str(), clean.size(), SDL_Color{255, 255, 255, 255});
     if (!rendered) {
         return {};
     }

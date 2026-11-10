@@ -18,11 +18,21 @@ void append_escaped(std::string& out, std::string_view s) {
     out.push_back('"');
     for (unsigned char c : s) {
         switch (c) {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
         default:
             if (c < 0x20 || c == 0x7f) {
                 char buf[8];
@@ -77,34 +87,43 @@ std::string utc_timestamp_now() {
     std::time_t t = system_clock::to_time_t(now);
     std::tm tm{};
     gmtime_r(&t, &tm);
-    char buf[96];  // Generous: GCC cannot bound the tm fields.
-    std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900,
-                  tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
-                  static_cast<int>(ms));
+    char buf[96]; // Generous: GCC cannot bound the tm fields.
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1,
+                  tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(ms));
     return buf;
 }
 
 } // namespace
 
 std::optional<Level> parse_level(std::string_view name) {
-    if (name == "debug") return Level::Debug;
-    if (name == "info") return Level::Info;
-    if (name == "warn" || name == "warning") return Level::Warn;
-    if (name == "error") return Level::Error;
+    if (name == "debug")
+        return Level::Debug;
+    if (name == "info")
+        return Level::Info;
+    if (name == "warn" || name == "warning")
+        return Level::Warn;
+    if (name == "error")
+        return Level::Error;
     return std::nullopt;
 }
 
 std::string_view level_name(Level level) {
     switch (level) {
-    case Level::Debug: return "debug";
-    case Level::Info: return "info";
-    case Level::Warn: return "warn";
-    case Level::Error: return "error";
+    case Level::Debug:
+        return "debug";
+    case Level::Info:
+        return "info";
+    case Level::Warn:
+        return "warn";
+    case Level::Error:
+        return "error";
     }
     return "info";
 }
 
-void set_level(Level level) { g_level.store(level, std::memory_order_relaxed); }
+void set_level(Level level) {
+    g_level.store(level, std::memory_order_relaxed);
+}
 
 bool enabled(Level level) {
     return static_cast<int>(level) >= static_cast<int>(g_level.load(std::memory_order_relaxed));

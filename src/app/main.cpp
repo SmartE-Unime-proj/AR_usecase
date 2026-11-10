@@ -29,10 +29,12 @@ int list_formats(const std::string& device) {
     }
     std::printf("%s YUV422 modes:\n", device.c_str());
     for (const auto& m : *modes) {
-        std::printf("  %s %dx%d%s", m.pixel_format.c_str(), m.width, m.height, m.stepwise ? " (max, stepwise)" : "");
+        std::printf("  %s %dx%d%s", m.pixel_format.c_str(), m.width, m.height,
+                    m.stepwise ? " (max, stepwise)" : "");
         if (!m.frame_rates.empty()) {
             std::printf("  fps:");
-            for (double r : m.frame_rates) std::printf(" %g", r);
+            for (double r : m.frame_rates)
+                std::printf(" %g", r);
         }
         std::printf("\n");
     }

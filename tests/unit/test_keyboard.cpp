@@ -50,8 +50,7 @@ TEST_CASE("calibration bindings") {
 TEST_CASE("auto-repeat only drives continuous calibration adjustments") {
     CHECK_FALSE(translate_key({Key::Enter, false, true}, InputMode::Hud));
     CHECK_FALSE(translate_key({Key::F, false, true}, InputMode::Calibration));
-    CHECK(is(translate_key({Key::Left, false, true}, InputMode::Calibration),
-             CalibrationAction::OffsetLeft));
+    CHECK(is(translate_key({Key::Left, false, true}, InputMode::Calibration), CalibrationAction::OffsetLeft));
 }
 
 TEST_CASE("keyboard adapter drains pending presses") {

@@ -25,7 +25,8 @@ struct DetectorSettings {
 
 class AprilTagDetector {
 public:
-    static std::expected<std::unique_ptr<AprilTagDetector>, std::string> create(const DetectorSettings& settings);
+    static std::expected<std::unique_ptr<AprilTagDetector>, std::string>
+    create(const DetectorSettings& settings);
     static std::vector<std::string> supported_families();
 
     ~AprilTagDetector();

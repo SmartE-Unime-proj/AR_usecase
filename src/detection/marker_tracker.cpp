@@ -18,7 +18,9 @@ constexpr double kSimilarDistance = 0.02;
 
 } // namespace
 
-double center_distance(Vec2 n) { return std::hypot(n.x - 0.5, n.y - 0.5); }
+double center_distance(Vec2 n) {
+    return std::hypot(n.x - 0.5, n.y - 0.5);
+}
 
 MarkerTracker::MarkerTracker(TrackerConfig config) : config_(config) {
     config_.confirmation_window = std::clamp(config_.confirmation_window, 1, 32);
@@ -28,8 +30,7 @@ MarkerTracker::MarkerTracker(TrackerConfig config) : config_(config) {
 }
 
 std::uint32_t MarkerTracker::window_mask() const {
-    return config_.confirmation_window >= 32 ? 0xFFFFFFFFu
-                                             : ((1u << config_.confirmation_window) - 1u);
+    return config_.confirmation_window >= 32 ? 0xFFFFFFFFu : ((1u << config_.confirmation_window) - 1u);
 }
 
 TrackerEvents MarkerTracker::update(std::span<const Observation> observations, const Rect& roi_px,
@@ -118,8 +119,8 @@ void MarkerTracker::rank_for_capacity(std::vector<Track*>& tracks) const {
     while (!remaining.empty()) {
         const double nearest = distance(remaining.front());
         auto pick = remaining.begin();
-        for (auto it = remaining.begin(); it != remaining.end() && distance(*it) - nearest <= kSimilarDistance;
-             ++it) {
+        for (auto it = remaining.begin();
+             it != remaining.end() && distance(*it) - nearest <= kSimilarDistance; ++it) {
             if ((*it)->decision_margin > (*pick)->decision_margin) {
                 pick = it;
             }

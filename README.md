@@ -60,11 +60,26 @@ compositor configuration.
 
 In phase 1, item navigation, Activate and Refresh have nothing to act on.
 
+## Printing tags
+
+```sh
+scripts/make-tag-sheet.bb --ids 0-11 --size 50 --site building-a --output tags.pdf
+```
+
+The script writes an A4 PDF with six 50 mm `tag36h11` markers per page, plus
+labels, cut guides and a 100 mm scale bar. Print at 100 % on matte paper and
+check the bar with a ruler. Run `--help` for the other families and options.
+It requires babashka and `rsvg-convert` (`gnome-base/librsvg`).
+
 ## Documentation
 
+- [Architecture](docs/architecture.md)
+- [Decision log](docs/decisions.md)
 - [Configuration](docs/configuration.md)
 - [Calibration](docs/calibration.md)
 - [Demo checklist](docs/demo-checklist.md)
+- [Changelog](CHANGELOG.md)
+- [Agent and contributor guide](AGENTS.md)
 
 ## Layout
 
@@ -79,6 +94,7 @@ src/config       JSON parsing, validation, defaults
 src/diagnostics  JSON Lines logging
 src/network      (phase 2)
 tests/unit       doctest unit tests for the core logic
+scripts          make-tag-sheet.bb (printable AprilTag PDF)
 ```
 
 Only the core logic (`btxr_core`) is linked into the unit tests. SDL, V4L2,

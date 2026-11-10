@@ -19,7 +19,7 @@ struct CameraConfig {
     int width = 1920;
     int height = 1080;
     int fps = 30;
-    Rect roi{0.0, 0.0, 1.0, 1.0};  // Normalized to the captured frame.
+    Rect roi{0.0, 0.0, 1.0, 1.0}; // Normalized to the captured frame.
 };
 
 struct DetectionConfig {

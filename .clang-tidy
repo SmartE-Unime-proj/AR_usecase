@@ -1,0 +1,26 @@
+---
+# Modest profile: catch real bugs and obvious inefficiencies without
+# enforcing a style beyond .clang-format.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  performance-*,
+  -performance-enum-size,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  modernize-use-emplace,
+  modernize-make-unique,
+  modernize-loop-convert,
+  readability-container-size-empty,
+  readability-redundant-string-cstr,
+  readability-inconsistent-declaration-parameter-name,
+  misc-unused-using-decls,
+  misc-redundant-expression,
+  cppcoreguidelines-slicing
+WarningsAsErrors: ''
+HeaderFilterRegex: '^.*/src/.*'
+FormatStyle: file
+...

@@ -7,7 +7,9 @@ namespace btxr {
 namespace {
 
 // Keeps repeated small steps from accumulating visible floating-point noise.
-double quantize(double v, double step) { return std::round(v / step) * step; }
+double quantize(double v, double step) {
+    return std::round(v / step) * step;
+}
 
 } // namespace
 

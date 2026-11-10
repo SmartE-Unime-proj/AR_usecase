@@ -16,10 +16,10 @@ enum class AppMode { Hud, Calibration };
 struct SceneInputs {
     AppMode mode = AppMode::Hud;
     Color background;
-    MappingConfig mapping;  // Working mapping in calibration mode.
+    MappingConfig mapping; // Working mapping in calibration mode.
     Rect roi_px;
-    double aspect = 16.0 / 9.0;  // Display width / height.
-    std::vector<const Track*> tracks;  // Confirmed tracks.
+    double aspect = 16.0 / 9.0;       // Display width / height.
+    std::vector<const Track*> tracks; // Confirmed tracks.
     SelectionState selection;
     std::string camera_description;
     std::vector<SceneNotification> notifications;

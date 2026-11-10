@@ -21,8 +21,8 @@ bool is_valid_scope_token(std::string_view token) {
         return false;
     }
     for (char c : token) {
-        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                  c == '.' || c == '_' || c == '-';
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                  c == '_' || c == '-';
         if (!ok) {
             return false;
         }
@@ -30,8 +30,7 @@ bool is_valid_scope_token(std::string_view token) {
     return true;
 }
 
-std::expected<MarkerId, std::string> make_marker_id(std::string_view site_id,
-                                                    std::string_view family,
+std::expected<MarkerId, std::string> make_marker_id(std::string_view site_id, std::string_view family,
                                                     int tag_id) {
     if (!is_valid_scope_token(site_id)) {
         return std::unexpected("invalid site id '" + std::string(site_id) + "'");

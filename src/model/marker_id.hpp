@@ -29,8 +29,7 @@ struct MarkerIdHash {
 // restricted to [A-Za-z0-9._-]{1,64}.
 bool is_valid_scope_token(std::string_view token);
 
-std::expected<MarkerId, std::string> make_marker_id(std::string_view site_id,
-                                                    std::string_view family,
+std::expected<MarkerId, std::string> make_marker_id(std::string_view site_id, std::string_view family,
                                                     int tag_id);
 
 } // namespace btxr

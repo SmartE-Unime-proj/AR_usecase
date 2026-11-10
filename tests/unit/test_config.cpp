@@ -93,21 +93,23 @@ TEST_CASE("configuration precedence: defaults < file < command line") {
         "camera": {"device": "/dev/video2", "width": 1280, "height": 720, "fps": 60},
         "hud": {"fullscreen": true},
         "logging": {"level": "warn"}
-    })").has_value());
+    })")
+                .has_value());
 
-    std::array<std::string_view, 7> args{"--camera", "/dev/v4l/by-id/glasses", "--camera-size=640x480",
-                                         "--windowed", "--log-level", "debug", "--calibrate"};
+    std::array<std::string_view, 7> args{
+        "--camera",   "/dev/v4l/by-id/glasses", "--camera-size=640x480", "--windowed", "--log-level", "debug",
+        "--calibrate"};
     auto cli = parse_cli(args);
     REQUIRE(cli.has_value());
     apply_cli_overrides(c, *cli);
 
-    CHECK(c.camera.device == "/dev/v4l/by-id/glasses");  // CLI over file
+    CHECK(c.camera.device == "/dev/v4l/by-id/glasses"); // CLI over file
     CHECK(c.camera.width == 640);
     CHECK(c.camera.height == 480);
-    CHECK(c.camera.fps == 60);                           // file over default
+    CHECK(c.camera.fps == 60); // file over default
     CHECK_FALSE(c.hud.fullscreen);
     CHECK(c.logging.level == "debug");
-    CHECK(c.selection.dwell_ms == 1000);                 // untouched default
+    CHECK(c.selection.dwell_ms == 1000); // untouched default
     CHECK(cli->calibrate);
 }
 

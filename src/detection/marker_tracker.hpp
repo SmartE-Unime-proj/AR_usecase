@@ -16,22 +16,22 @@ namespace btxr {
 
 struct TrackerConfig {
     int confirmation_hits = 2;
-    int confirmation_window = 3;  // At most 32 processed frames.
+    int confirmation_window = 3; // At most 32 processed frames.
     Millis track_expiry{500};
-    Millis lost_grace{1000};      // Applies to the retained (selected) track.
+    Millis lost_grace{1000}; // Applies to the retained (selected) track.
     int maximum_active = 5;
     double smoothing_alpha = 0.6;
 };
 
 struct Track {
     MarkerId id;
-    Vec2 center_px;        // Smoothed, full-frame camera pixels.
-    Vec2 center_norm;      // Smoothed, ROI-normalized.
+    Vec2 center_px;   // Smoothed, full-frame camera pixels.
+    Vec2 center_norm; // Smoothed, ROI-normalized.
     double decision_margin = 0.0;
     int hamming = 0;
     TimePoint first_seen{};
     TimePoint last_seen{};
-    std::uint32_t history = 0;  // Bit 0 = most recent processed frame.
+    std::uint32_t history = 0; // Bit 0 = most recent processed frame.
     bool confirmed = false;
     // Observed at least once within the confirmation window. A confirmed
     // track that is not present is kept only until it expires.
@@ -56,8 +56,7 @@ public:
 
     // Processes one frame's accepted observations. `roi_px` is the detection
     // region used for normalization.
-    TrackerEvents update(std::span<const Observation> observations, const Rect& roi_px,
-                         TimePoint now);
+    TrackerEvents update(std::span<const Observation> observations, const Rect& roi_px, TimePoint now);
 
     // Removes tracks that have exceeded their expiry. Must also be called
     // when no frame arrives so that timeouts progress.

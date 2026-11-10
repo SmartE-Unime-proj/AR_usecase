@@ -43,20 +43,14 @@ SelectionConfig selection_config(const Config& c) {
 
 void log_mapping(std::string_view event, const MappingConfig& m) {
     log::info("calibration", event,
-              {{"scale", m.scale},
-               {"offset_x", m.offset.x},
-               {"offset_y", m.offset.y},
-               {"flip_x", m.flip_x}});
+              {{"scale", m.scale}, {"offset_x", m.offset.x}, {"offset_y", m.offset.y}, {"flip_x", m.flip_x}});
 }
 
 } // namespace
 
 Application::Application(Config config, ApplicationOptions options)
-    : config_(std::move(config)),
-      options_(options),
-      tracker_(tracker_config(config_)),
-      selection_(selection_config(config_)),
-      mapping_(config_.mapping) {
+    : config_(std::move(config)), options_(options), tracker_(tracker_config(config_)),
+      selection_(selection_config(config_)), mapping_(config_.mapping) {
     input_adapters_.push_back(&keyboard_);
 }
 
@@ -69,10 +63,11 @@ Application::~Application() {
 bool Application::initialize() {
     // The camera is initialized before the HUD so that a missing device fails
     // fast without flashing a window (spec 14.4).
-    auto camera = V4l2Camera::open({config_.camera.device, config_.camera.width, config_.camera.height,
-                                    config_.camera.fps});
+    auto camera = V4l2Camera::open(
+        {config_.camera.device, config_.camera.width, config_.camera.height, config_.camera.fps});
     if (!camera) {
-        log::error("capture", "camera_open_failed", {{"device", config_.camera.device}, {"error", camera.error()}});
+        log::error("capture", "camera_open_failed",
+                   {{"device", config_.camera.device}, {"error", camera.error()}});
         std::fprintf(stderr, "beasttagxr: %s\n", camera.error().c_str());
         return false;
     }
@@ -91,20 +86,22 @@ bool Application::initialize() {
                {"requested_fps", config_.camera.fps}});
     if (f.width != config_.camera.width || f.height != config_.camera.height) {
         log::warn("capture", "camera_size_substituted",
-                  {{"requested", std::to_string(config_.camera.width) + "x" + std::to_string(config_.camera.height)},
+                  {{"requested",
+                    std::to_string(config_.camera.width) + "x" + std::to_string(config_.camera.height)},
                    {"actual", std::to_string(f.width) + "x" + std::to_string(f.height)}});
     }
     const Rect& roi = config_.camera.roi;
     roi_px_ = {roi.left * f.width, roi.top * f.height, roi.width * f.width, roi.height * f.height};
     char desc[192];
     std::snprintf(desc, sizeof desc, "camera %s %dx%d %s @ %.1f fps, roi %.0fx%.0f+%.0f+%.0f",
-                  config_.camera.device.c_str(), f.width, f.height, f.pixel_format.c_str(), f.fps, roi_px_.width,
-                  roi_px_.height, roi_px_.left, roi_px_.top);
+                  config_.camera.device.c_str(), f.width, f.height, f.pixel_format.c_str(), f.fps,
+                  roi_px_.width, roi_px_.height, roi_px_.left, roi_px_.top);
     camera_description_ = desc;
 
-    auto detector = AprilTagDetector::create({config_.site_id, config_.detection.family, config_.detection.threads,
-                                              config_.detection.quad_decimate, config_.detection.quad_sigma,
-                                              config_.detection.refine_edges, config_.detection.maximum_hamming});
+    auto detector =
+        AprilTagDetector::create({config_.site_id, config_.detection.family, config_.detection.threads,
+                                  config_.detection.quad_decimate, config_.detection.quad_sigma,
+                                  config_.detection.refine_edges, config_.detection.maximum_hamming});
     if (!detector) {
         log::error("detection", "detector_init_failed", {{"error", detector.error()}});
         std::fprintf(stderr, "beasttagxr: %s\n", detector.error().c_str());
@@ -134,7 +131,9 @@ bool Application::initialize() {
     }
     renderer_ = std::move(*renderer);
     log::info("hud", "renderer_ready",
-              {{"font", renderer_->font_path()}, {"ui_scale", config_.hud.ui_scale}, {"display", window_->display_name()}});
+              {{"font", renderer_->font_path()},
+               {"ui_scale", config_.hud.ui_scale},
+               {"display", window_->display_name()}});
     return true;
 }
 
@@ -320,16 +319,19 @@ void Application::log_tracker_events(const TrackerEvents& events, bool from_upda
                    {"center_y", t ? t->center_px.y : 0.0}});
     }
     for (const MarkerId& id : events.expired) {
-        log::info("detection", "marker_expired", {{"site_id", id.site_id}, {"family", id.family}, {"tag_id", id.tag_id}});
+        log::info("detection", "marker_expired",
+                  {{"site_id", id.site_id}, {"family", id.family}, {"tag_id", id.tag_id}});
     }
     for (const MarkerId& id : events.displaced) {
-        log::info("detection", "marker_displaced", {{"site_id", id.site_id}, {"family", id.family}, {"tag_id", id.tag_id}});
+        log::info("detection", "marker_displaced",
+                  {{"site_id", id.site_id}, {"family", id.family}, {"tag_id", id.tag_id}});
     }
     // Expiry-only calls carry no capacity information. Warn once per episode.
     if (from_update) {
         if (events.capacity_exceeded && !capacity_exceeded_) {
-            log::warn("detection", "capacity_exceeded",
-                      {{"eligible", events.eligible_count}, {"maximum", config_.detection.maximum_active_markers}});
+            log::warn(
+                "detection", "capacity_exceeded",
+                {{"eligible", events.eligible_count}, {"maximum", config_.detection.maximum_active_markers}});
         }
         capacity_exceeded_ = events.capacity_exceeded;
     }
@@ -345,9 +347,7 @@ void Application::update_selection(TimePoint now) {
     const SelectionState& s = selection_.state();
     tracker_.set_retained(s.selected);
 
-    auto id_fields = [](const MarkerId& id) {
-        return std::tuple{id.site_id, id.family, id.tag_id};
-    };
+    auto id_fields = [](const MarkerId& id) { return std::tuple{id.site_id, id.family, id.tag_id}; };
     if (ev.cleared && before) {
         auto [site, family, tag] = id_fields(*before);
         log::info("selection", "selection_cleared", {{"site_id", site}, {"family", family}, {"tag_id", tag}});
@@ -366,7 +366,8 @@ void Application::update_selection(TimePoint now) {
     }
     if (ev.restored && s.selected) {
         auto [site, family, tag] = id_fields(*s.selected);
-        log::info("selection", "selection_restored", {{"site_id", site}, {"family", family}, {"tag_id", tag}});
+        log::info("selection", "selection_restored",
+                  {{"site_id", site}, {"family", family}, {"tag_id", tag}});
     }
 }
 

@@ -45,16 +45,18 @@ struct AprilTagDetector::Impl {
 
 std::vector<std::string> AprilTagDetector::supported_families() {
     std::vector<std::string> names;
-    for (const auto& f : kFamilies) names.emplace_back(f.name);
+    for (const auto& f : kFamilies)
+        names.emplace_back(f.name);
     return names;
 }
 
-std::expected<std::unique_ptr<AprilTagDetector>, std::string> AprilTagDetector::create(
-    const DetectorSettings& s) {
+std::expected<std::unique_ptr<AprilTagDetector>, std::string>
+AprilTagDetector::create(const DetectorSettings& s) {
     auto impl = std::make_unique<Impl>();
     impl->site_id = s.site_id;
     for (const auto& f : kFamilies) {
-        if (s.family == f.name) impl->entry = &f;
+        if (s.family == f.name)
+            impl->entry = &f;
     }
     if (!impl->entry) {
         return std::unexpected("unsupported tag family '" + s.family + "'");
@@ -93,7 +95,8 @@ std::vector<Observation> AprilTagDetector::detect(const GrayFrame& frame, const 
         .width = x1 - x0,
         .height = y1 - y0,
         .stride = frame.width,
-        .buf = const_cast<std::uint8_t*>(frame.pixels.data()) + static_cast<std::size_t>(y0) * frame.width + x0,
+        .buf =
+            const_cast<std::uint8_t*>(frame.pixels.data()) + static_cast<std::size_t>(y0) * frame.width + x0,
     };
 
     zarray_t* detections = apriltag_detector_detect(impl_->detector, &view);

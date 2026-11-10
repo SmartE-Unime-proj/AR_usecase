@@ -33,6 +33,7 @@ Record the date, commit, camera, and display for each run.
 
 ### Detection and tracking
 
+- [ ] Tags printed with `scripts/make-tag-sheet.bb`; the 100 mm scale bar measures 100 mm
 - [ ] A printed 50 mm `tag36h11` tag at 1–2 m produces a ring and its tag ID
 - [ ] The ring appears within about 2–3 frames (2-of-3 confirmation)
 - [ ] `marker_confirmed` is logged with margin and hamming

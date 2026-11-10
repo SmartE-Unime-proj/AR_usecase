@@ -14,8 +14,7 @@ Vec2 map_to_hud(Vec2 normalized, const MappingConfig& m) {
     double nx = m.flip_x ? 1.0 - normalized.x : normalized.x;
     double raw_x = nx * m.scale + m.offset.x;
     double raw_y = normalized.y * m.scale + m.offset.y;
-    return {m.safe_area.left + raw_x * m.safe_area.width,
-            m.safe_area.top + raw_y * m.safe_area.height};
+    return {m.safe_area.left + raw_x * m.safe_area.width, m.safe_area.top + raw_y * m.safe_area.height};
 }
 
 std::optional<OffscreenArrow> offscreen_arrow(Vec2 hud, const Rect& safe, double aspect) {

@@ -7,15 +7,7 @@
 
 namespace btxr {
 
-enum class InputAction {
-    NextItem,
-    PreviousItem,
-    Activate,
-    Back,
-    Refresh,
-    EnterCalibration,
-    ExitApplication
-};
+enum class InputAction { NextItem, PreviousItem, Activate, Back, Refresh, EnterCalibration, ExitApplication };
 
 enum class CalibrationAction {
     OffsetLeft,

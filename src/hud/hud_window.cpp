@@ -11,22 +11,37 @@ namespace {
 
 std::optional<Key> map_key(SDL_Keycode key) {
     switch (key) {
-    case SDLK_UP: return Key::Up;
-    case SDLK_DOWN: return Key::Down;
-    case SDLK_LEFT: return Key::Left;
-    case SDLK_RIGHT: return Key::Right;
-    case SDLK_TAB: return Key::Tab;
+    case SDLK_UP:
+        return Key::Up;
+    case SDLK_DOWN:
+        return Key::Down;
+    case SDLK_LEFT:
+        return Key::Left;
+    case SDLK_RIGHT:
+        return Key::Right;
+    case SDLK_TAB:
+        return Key::Tab;
     case SDLK_RETURN:
-    case SDLK_KP_ENTER: return Key::Enter;
-    case SDLK_SPACE: return Key::Space;
-    case SDLK_ESCAPE: return Key::Escape;
-    case SDLK_BACKSPACE: return Key::Backspace;
-    case SDLK_R: return Key::R;
-    case SDLK_F5: return Key::F5;
-    case SDLK_F: return Key::F;
-    case SDLK_C: return Key::C;
-    case SDLK_Q: return Key::Q;
-    default: return std::nullopt;
+    case SDLK_KP_ENTER:
+        return Key::Enter;
+    case SDLK_SPACE:
+        return Key::Space;
+    case SDLK_ESCAPE:
+        return Key::Escape;
+    case SDLK_BACKSPACE:
+        return Key::Backspace;
+    case SDLK_R:
+        return Key::R;
+    case SDLK_F5:
+        return Key::F5;
+    case SDLK_F:
+        return Key::F;
+    case SDLK_C:
+        return Key::C;
+    case SDLK_Q:
+        return Key::Q;
+    default:
+        return std::nullopt;
     }
 }
 
@@ -37,8 +52,10 @@ struct HudWindow::Impl {
     SDL_GLContext context = nullptr;
 
     ~Impl() {
-        if (context) SDL_GL_DestroyContext(context);
-        if (window) SDL_DestroyWindow(window);
+        if (context)
+            SDL_GL_DestroyContext(context);
+        if (window)
+            SDL_DestroyWindow(window);
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
     }
 };
@@ -69,7 +86,8 @@ std::expected<std::unique_ptr<HudWindow>, std::string> HudWindow::create(const W
         impl->window = SDL_CreateWindow(s.title.c_str(), 1280, 720, flags);
         if (impl->window) {
             impl->context = SDL_GL_CreateContext(impl->window);
-            if (impl->context) break;
+            if (impl->context)
+                break;
             SDL_DestroyWindow(impl->window);
             impl->window = nullptr;
         }
@@ -125,7 +143,9 @@ void HudWindow::size_in_pixels(int& width, int& height) const {
     }
 }
 
-void HudWindow::swap() { SDL_GL_SwapWindow(impl_->window); }
+void HudWindow::swap() {
+    SDL_GL_SwapWindow(impl_->window);
+}
 
 std::string HudWindow::display_name() const {
     SDL_DisplayID id = SDL_GetDisplayForWindow(impl_->window);
