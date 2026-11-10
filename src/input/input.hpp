@@ -1,0 +1,51 @@
+#pragma once
+
+// Common input model shared by all adapters (spec 9.1).
+
+#include <variant>
+#include <vector>
+
+namespace btxr {
+
+enum class InputAction {
+    NextItem,
+    PreviousItem,
+    Activate,
+    Back,
+    Refresh,
+    EnterCalibration,
+    ExitApplication
+};
+
+enum class CalibrationAction {
+    OffsetLeft,
+    OffsetRight,
+    OffsetUp,
+    OffsetDown,
+    IncreaseScale,
+    DecreaseScale,
+    ToggleFlipX,
+    Reset,
+    Accept,
+    Cancel
+};
+
+using InputEvent = std::variant<InputAction, CalibrationAction>;
+
+// The active mode determines which action type an adapter emits for
+// physical inputs that are shared between modes (for example arrow keys).
+enum class InputMode { Hud, Calibration };
+
+// Implemented by the keyboard adapter and by the future VITURE HID adapter.
+class InputAdapter {
+public:
+    virtual ~InputAdapter() = default;
+
+    // Appends all events produced since the previous call.
+    virtual void collect(InputMode mode, std::vector<InputEvent>& out) = 0;
+};
+
+const char* to_string(InputAction action);
+const char* to_string(CalibrationAction action);
+
+} // namespace btxr

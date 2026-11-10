@@ -1,0 +1,70 @@
+#pragma once
+
+// Toolkit-independent description of one HUD frame. Positions are normalized
+// HUD coordinates (0..1 on both axes); the renderer converts them to pixels.
+
+#include "model/types.hpp"
+
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace btxr {
+
+struct SceneRing {
+    Vec2 position;
+    std::string label;
+    Color color;
+    bool selected = false;
+    bool lost = false;
+    std::optional<double> dwell_progress;  // 0..1, drawn as a radial arc.
+};
+
+struct SceneArrow {
+    Vec2 position;   // On the safe-area boundary.
+    double angle_rad = 0.0;
+    std::string label;
+    Color color;
+    bool selected = false;
+    bool lost = false;
+};
+
+struct ScenePanel {
+    std::string title;
+    std::string identity;
+    std::string status;
+    Color accent;
+    bool lost = false;
+    std::vector<std::pair<std::string, std::string>> fields;
+    std::string footer;
+};
+
+struct SceneNotification {
+    std::string text;
+    Color color;
+};
+
+struct ScenePreview {
+    Rect hud_rect;          // Where the detection ROI appears in HUD space.
+    bool mirrored = false;  // Horizontal flip.
+};
+
+struct Scene {
+    Color background{0.0f, 0.0f, 0.0f, 1.0f};
+    Rect safe_area{0.05, 0.05, 0.90, 0.90};
+    bool show_safe_area = false;
+    std::optional<ScenePreview> preview;
+
+    // Leader line runs from the selected mark to the panel when both exist.
+    std::optional<Vec2> leader_from;
+    std::vector<SceneRing> rings;
+    std::vector<SceneArrow> arrows;
+    std::optional<ScenePanel> panel;
+
+    std::vector<std::string> info_lines;  // Diagnostics, bottom-left.
+    std::vector<SceneNotification> notifications;
+    std::optional<SceneNotification> global_status;
+};
+
+} // namespace btxr

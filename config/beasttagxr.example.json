@@ -1,0 +1,62 @@
+{
+  "site_id": "building-a",
+
+  "camera": {
+    "device": "/dev/video2",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "roi": [0.0, 0.0, 1.0, 1.0]
+  },
+
+  "detection": {
+    "family": "tag36h11",
+    "confirmation_hits": 2,
+    "confirmation_window": 3,
+    "lost_grace_ms": 1000,
+    "track_expiry_ms": 500,
+    "maximum_active_markers": 5,
+    "minimum_decision_margin": 20.0,
+    "maximum_hamming": 1,
+    "position_smoothing_alpha": 0.6,
+    "threads": 2,
+    "quad_decimate": 2.0,
+    "quad_sigma": 0.0,
+    "refine_edges": true
+  },
+
+  "selection": {
+    "switch_delay_ms": 1000,
+    "challenger_improvement_ratio": 0.10,
+    "dwell_ms": 1000
+  },
+
+  "mapping": {
+    "hud_safe_area": [0.05, 0.05, 0.90, 0.90],
+    "scale": 1.0,
+    "offset": [0.0, 0.0],
+    "flip_x": false,
+    "nominal_distance_m": 1.5
+  },
+
+  "hud": {
+    "ui_scale": 1.0,
+    "background": [0.0, 0.0, 0.0, 1.0],
+    "fullscreen": true,
+    "hide_cursor": true,
+    "font": ""
+  },
+
+  "network": {
+    "base_url": "https://example.invalid",
+    "request_timeout_ms": 3000,
+    "maximum_response_bytes": 65536,
+    "allow_redirects": false,
+    "verify_certificate": true
+  },
+
+  "logging": {
+    "level": "info",
+    "format": "json"
+  }
+}

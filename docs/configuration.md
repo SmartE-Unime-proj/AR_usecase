@@ -1,0 +1,81 @@
+# BeastTagXR Configuration
+
+Configuration is merged from three sources; later sources win:
+
+1. Built-in defaults
+2. The JSON file passed with `--config PATH`
+3. Command-line options
+
+Changes require a restart, except calibration, which edits the active mapping
+in memory. `beasttagxr --print-config` prints the effective merged
+configuration and exits.
+
+The file may contain `//` comments. Unknown keys are reported as
+`configuration_warning` log records and otherwise ignored. A wrong type or an
+out-of-range value is a startup error, and the process exits with status 2.
+
+Secrets are never read from the file. Keys named `token`, `jwt`,
+`authorization`, `bearer`, `password` or `secret` are rejected. The bearer
+token is read only from the `BEASTTAGXR_TOKEN` environment variable. Phase 1
+only checks whether that variable is set.
+
+See [`config/beasttagxr.example.json`](../config/beasttagxr.example.json) for a
+complete file.
+
+## Keys
+
+| Key | Default | Notes |
+|---|---|---|
+| `site_id` | `"default"` | Scopes marker identities. `[A-Za-z0-9._-]{1,64}` |
+| `camera.device` | `/dev/video0` | Also `--camera`. Stable `/dev/v4l/by-id/...` paths are recommended |
+| `camera.width`, `camera.height` | 1920, 1080 | Also `--camera-size WxH`. If the size is unavailable, the closest YUV422 mode is used |
+| `camera.fps` | 30 | Also `--camera-fps`. Best effort |
+| `camera.roi` | `[0,0,1,1]` | Detection region `[left, top, width, height]`, normalized to the frame |
+| `detection.family` | `tag36h11` | Also supported: `tag25h9`, `tag16h5`, `tagStandard41h12` |
+| `detection.confirmation_hits` / `confirmation_window` | 2 / 3 | Confirmation needs this many hits in the last N processed frames (N ≤ 32) |
+| `detection.track_expiry_ms` | 500 | Removes a non-selected mark after this long without an observation |
+| `detection.lost_grace_ms` | 1000 | How long a lost selected marker and its panel are kept |
+| `detection.maximum_active_markers` | 5 | 1..5 |
+| `detection.minimum_decision_margin` | 20.0 | Lower-margin detections are rejected and logged |
+| `detection.maximum_hamming` | 1 | 0..2 corrected bits |
+| `detection.position_smoothing_alpha` | 0.6 | EMA weight of the newest center, in (0, 1] |
+| `detection.threads` | 2 | AprilTag worker threads |
+| `detection.quad_decimate` | 2.0 | Higher values are faster but reduce range |
+| `detection.quad_sigma` | 0.0 | Gaussian blur before quad detection |
+| `detection.refine_edges` | true | |
+| `selection.switch_delay_ms` | 1000 | How long a challenger must stay best before it takes the selection |
+| `selection.challenger_improvement_ratio` | 0.10 | How much closer to center a challenger must be |
+| `selection.dwell_ms` | 1000 | Dwell time before the panel opens |
+| `mapping.*` | see [calibration](calibration.md) | |
+| `hud.ui_scale` | 1.0 | Applied at startup; sizes are relative to display height |
+| `hud.background` | `[0,0,0,1]` | RGBA |
+| `hud.fullscreen` | true | `--windowed` / `--fullscreen` override it |
+| `hud.hide_cursor` | true | |
+| `hud.font` | `""` | Font file path. Empty searches Fira Sans, Source Sans 3, Liberation Sans, DejaVu Sans and Noto Sans |
+| `network.*` | | Validated now; first used in phase 2. `allow_redirects` must be false |
+| `logging.level` | `info` | `debug`, `info`, `warn` or `error`. Also `--log-level` |
+| `logging.format` | `json` | Only JSON Lines is supported |
+
+## Command line
+
+```text
+beasttagxr [--config PATH] [--camera DEV] [--camera-size WxH] [--camera-fps N]
+           [--site ID] [--calibrate] [--windowed|--fullscreen]
+           [--log-level LEVEL] [--require-auth]
+beasttagxr --list-formats [--camera DEV]
+beasttagxr --print-config [--config PATH] [...]
+```
+
+Exit status: 0 normal exit, 1 runtime or camera failure, 2 usage or
+configuration error.
+
+## Logging
+
+Logs are JSON Lines written to stderr, for example:
+
+```json
+{"timestamp":"2026-11-09T11:40:00.124Z","level":"info","component":"detection","event":"marker_confirmed","site_id":"building-a","family":"tag36h11","tag_id":125,"decision_margin":48.2,"hamming":0,"center_x":812.4,"center_y":455.0}
+```
+
+The calibration result is written to stdout, so it can be redirected
+separately from the logs.

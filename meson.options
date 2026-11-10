@@ -1,0 +1,4 @@
+option('hud', type: 'feature', value: 'auto',
+       description: 'Build the beasttagxr application (requires SDL3, SDL3_ttf, libepoxy)')
+option('tests', type: 'feature', value: 'auto',
+       description: 'Build unit tests (requires doctest)')

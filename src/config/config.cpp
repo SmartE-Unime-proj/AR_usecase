@@ -1,0 +1,389 @@
+#include "config/config.hpp"
+
+#include "diagnostics/log.hpp"
+#include "model/marker_id.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <initializer_list>
+#include <sstream>
+
+namespace btxr {
+namespace {
+
+using json = nlohmann::json;
+
+struct ConfigError {
+    std::string message;
+};
+
+// Keys that might carry secrets; tokens must come from the environment.
+constexpr std::array kSecretKeys{"token", "jwt", "authorization", "bearer", "password", "secret"};
+
+class Reader {
+public:
+    Reader(const json& object, std::string path, std::vector<std::string>& warnings)
+        : obj_(object), path_(std::move(path)), warnings_(warnings) {
+        if (!obj_.is_object()) {
+            throw ConfigError{path_ + " must be an object"};
+        }
+    }
+
+    // Records unknown keys as warnings and rejects secret-looking keys.
+    void check_keys(std::initializer_list<std::string_view> known) const {
+        for (const auto& [key, value] : obj_.items()) {
+            for (const char* secret : kSecretKeys) {
+                if (key == secret) {
+                    throw ConfigError{key_path(key) +
+                                      ": secrets are not accepted in the configuration file; "
+                                      "use the BEASTTAGXR_TOKEN environment variable"};
+                }
+            }
+            bool found = false;
+            for (std::string_view k : known) {
+                found = found || k == key;
+            }
+            if (!found) {
+                warnings_.push_back("unknown configuration key " + key_path(key));
+            }
+        }
+    }
+
+    bool has(const char* key) const { return obj_.contains(key); }
+
+    Reader child(const char* key) const { return Reader(obj_.at(key), key_path(key), warnings_); }
+
+    void read(const char* key, std::string& out) const {
+        if (const json* v = find(key)) {
+            if (!v->is_string()) throw type_error(key, "a string");
+            out = v->get<std::string>();
+        }
+    }
+
+    void read(const char* key, bool& out) const {
+        if (const json* v = find(key)) {
+            if (!v->is_boolean()) throw type_error(key, "a boolean");
+            out = v->get<bool>();
+        }
+    }
+
+    void read(const char* key, int& out) const {
+        if (const json* v = find(key)) {
+            if (!v->is_number_integer()) throw type_error(key, "an integer");
+            auto value = v->get<std::int64_t>();
+            if (value < INT32_MIN || value > INT32_MAX) throw type_error(key, "a 32-bit integer");
+            out = static_cast<int>(value);
+        }
+    }
+
+    void read(const char* key, double& out) const {
+        if (const json* v = find(key)) {
+            if (!v->is_number()) throw type_error(key, "a number");
+            out = v->get<double>();
+            if (!std::isfinite(out)) throw type_error(key, "a finite number");
+        }
+    }
+
+    template <std::size_t N>
+    void read_numbers(const char* key, std::array<double, N>& out) const {
+        if (const json* v = find(key)) {
+            if (!v->is_array() || v->size() != N) {
+                throw type_error(key, "an array of " + std::to_string(N) + " numbers");
+            }
+            for (std::size_t i = 0; i < N; ++i) {
+                if (!(*v)[i].is_number()) {
+                    throw type_error(key, "an array of " + std::to_string(N) + " numbers");
+                }
+                out[i] = (*v)[i].get<double>();
+            }
+        }
+    }
+
+    void read(const char* key, Rect& out) const {
+        std::array<double, 4> a{out.left, out.top, out.width, out.height};
+        read_numbers(key, a);
+        out = {a[0], a[1], a[2], a[3]};
+    }
+
+    void read(const char* key, Vec2& out) const {
+        std::array<double, 2> a{out.x, out.y};
+        read_numbers(key, a);
+        out = {a[0], a[1]};
+    }
+
+    void read(const char* key, Color& out) const {
+        std::array<double, 4> a{out.r, out.g, out.b, out.a};
+        read_numbers(key, a);
+        out = {static_cast<float>(a[0]), static_cast<float>(a[1]), static_cast<float>(a[2]),
+               static_cast<float>(a[3])};
+    }
+
+private:
+    const json* find(const char* key) const {
+        auto it = obj_.find(key);
+        return it == obj_.end() ? nullptr : &*it;
+    }
+
+    std::string key_path(std::string_view key) const {
+        return path_.empty() ? std::string(key) : path_ + "." + std::string(key);
+    }
+
+    ConfigError type_error(const char* key, const std::string& expected) const {
+        return ConfigError{key_path(key) + " must be " + expected};
+    }
+
+    const json& obj_;
+    std::string path_;
+    std::vector<std::string>& warnings_;
+};
+
+void read_config(const Reader& root, Config& c) {
+    root.check_keys({"site_id", "camera", "detection", "selection", "mapping", "hud", "network",
+                     "logging"});
+    root.read("site_id", c.site_id);
+
+    if (root.has("camera")) {
+        Reader r = root.child("camera");
+        r.check_keys({"device", "width", "height", "fps", "roi"});
+        r.read("device", c.camera.device);
+        r.read("width", c.camera.width);
+        r.read("height", c.camera.height);
+        r.read("fps", c.camera.fps);
+        r.read("roi", c.camera.roi);
+    }
+    if (root.has("detection")) {
+        Reader r = root.child("detection");
+        r.check_keys({"family", "confirmation_hits", "confirmation_window", "lost_grace_ms",
+                      "track_expiry_ms", "maximum_active_markers", "minimum_decision_margin",
+                      "maximum_hamming", "position_smoothing_alpha", "threads", "quad_decimate",
+                      "quad_sigma", "refine_edges"});
+        auto& d = c.detection;
+        r.read("family", d.family);
+        r.read("confirmation_hits", d.confirmation_hits);
+        r.read("confirmation_window", d.confirmation_window);
+        r.read("lost_grace_ms", d.lost_grace_ms);
+        r.read("track_expiry_ms", d.track_expiry_ms);
+        r.read("maximum_active_markers", d.maximum_active_markers);
+        r.read("minimum_decision_margin", d.minimum_decision_margin);
+        r.read("maximum_hamming", d.maximum_hamming);
+        r.read("position_smoothing_alpha", d.position_smoothing_alpha);
+        r.read("threads", d.threads);
+        r.read("quad_decimate", d.quad_decimate);
+        r.read("quad_sigma", d.quad_sigma);
+        r.read("refine_edges", d.refine_edges);
+    }
+    if (root.has("selection")) {
+        Reader r = root.child("selection");
+        r.check_keys({"switch_delay_ms", "challenger_improvement_ratio", "dwell_ms"});
+        r.read("switch_delay_ms", c.selection.switch_delay_ms);
+        r.read("challenger_improvement_ratio", c.selection.challenger_improvement_ratio);
+        r.read("dwell_ms", c.selection.dwell_ms);
+    }
+    if (root.has("mapping")) {
+        Reader r = root.child("mapping");
+        r.check_keys({"hud_safe_area", "scale", "offset", "flip_x", "nominal_distance_m"});
+        r.read("hud_safe_area", c.mapping.safe_area);
+        r.read("scale", c.mapping.scale);
+        r.read("offset", c.mapping.offset);
+        r.read("flip_x", c.mapping.flip_x);
+        r.read("nominal_distance_m", c.mapping.nominal_distance_m);
+    }
+    if (root.has("hud")) {
+        Reader r = root.child("hud");
+        r.check_keys({"ui_scale", "background", "fullscreen", "hide_cursor", "font"});
+        r.read("ui_scale", c.hud.ui_scale);
+        r.read("background", c.hud.background);
+        r.read("fullscreen", c.hud.fullscreen);
+        r.read("hide_cursor", c.hud.hide_cursor);
+        r.read("font", c.hud.font);
+    }
+    if (root.has("network")) {
+        Reader r = root.child("network");
+        r.check_keys({"base_url", "request_timeout_ms", "maximum_response_bytes", "allow_redirects",
+                      "verify_certificate"});
+        r.read("base_url", c.network.base_url);
+        r.read("request_timeout_ms", c.network.request_timeout_ms);
+        r.read("maximum_response_bytes", c.network.maximum_response_bytes);
+        r.read("allow_redirects", c.network.allow_redirects);
+        r.read("verify_certificate", c.network.verify_certificate);
+    }
+    if (root.has("logging")) {
+        Reader r = root.child("logging");
+        r.check_keys({"level", "format"});
+        r.read("level", c.logging.level);
+        r.read("format", c.logging.format);
+    }
+}
+
+bool unit_rect(const Rect& r) {
+    return r.left >= 0.0 && r.top >= 0.0 && r.width > 0.0 && r.height > 0.0 &&
+           r.right() <= 1.0 + 1e-9 && r.bottom() <= 1.0 + 1e-9;
+}
+
+json rect_json(const Rect& r) { return json::array({r.left, r.top, r.width, r.height}); }
+
+json mapping_json(const MappingConfig& m) {
+    return {{"hud_safe_area", rect_json(m.safe_area)},
+            {"scale", m.scale},
+            {"offset", json::array({m.offset.x, m.offset.y})},
+            {"flip_x", m.flip_x},
+            {"nominal_distance_m", m.nominal_distance_m}};
+}
+
+} // namespace
+
+std::expected<std::vector<std::string>, std::string> apply_json_config(Config& config,
+                                                                       std::string_view json_text) {
+    json doc = json::parse(json_text, nullptr, /*allow_exceptions=*/false, /*ignore_comments=*/true);
+    if (doc.is_discarded()) {
+        return std::unexpected(std::string("configuration is not valid JSON"));
+    }
+    std::vector<std::string> warnings;
+    Config updated = config;
+    try {
+        read_config(Reader(doc, "", warnings), updated);
+    } catch (const ConfigError& e) {
+        return std::unexpected(e.message);
+    }
+    config = std::move(updated);
+    return warnings;
+}
+
+std::expected<std::vector<std::string>, std::string> apply_json_config_file(Config& config,
+                                                                            const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::unexpected("cannot open configuration file '" + path + "'");
+    }
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    auto result = apply_json_config(config, buffer.str());
+    if (!result) {
+        return std::unexpected(path + ": " + result.error());
+    }
+    return result;
+}
+
+std::expected<void, std::string> validate(const Config& c) {
+    auto fail = [](std::string msg) { return std::unexpected(std::move(msg)); };
+
+    if (!is_valid_scope_token(c.site_id)) {
+        return fail("site_id must match [A-Za-z0-9._-]{1,64}");
+    }
+    if (c.camera.device.empty()) return fail("camera.device must not be empty");
+    if (c.camera.width <= 0 || c.camera.height <= 0) return fail("camera size must be positive");
+    if (c.camera.fps <= 0 || c.camera.fps > 240) return fail("camera.fps must be in 1..240");
+    if (!unit_rect(c.camera.roi)) return fail("camera.roi must lie within [0, 1]");
+
+    const auto& d = c.detection;
+    if (!is_valid_scope_token(d.family)) return fail("detection.family is invalid");
+    if (d.confirmation_window < 1 || d.confirmation_window > 32) {
+        return fail("detection.confirmation_window must be in 1..32");
+    }
+    if (d.confirmation_hits < 1 || d.confirmation_hits > d.confirmation_window) {
+        return fail("detection.confirmation_hits must be in 1..confirmation_window");
+    }
+    if (d.lost_grace_ms < 0) return fail("detection.lost_grace_ms must be non-negative");
+    if (d.track_expiry_ms < 0) return fail("detection.track_expiry_ms must be non-negative");
+    if (d.maximum_active_markers < 1 || d.maximum_active_markers > 5) {
+        return fail("detection.maximum_active_markers must be in 1..5");
+    }
+    if (d.minimum_decision_margin < 0.0) return fail("detection.minimum_decision_margin must be >= 0");
+    if (d.maximum_hamming < 0 || d.maximum_hamming > 2) {
+        return fail("detection.maximum_hamming must be in 0..2");
+    }
+    if (d.position_smoothing_alpha <= 0.0 || d.position_smoothing_alpha > 1.0) {
+        return fail("detection.position_smoothing_alpha must be in (0, 1]");
+    }
+    if (d.threads < 1 || d.threads > 64) return fail("detection.threads must be in 1..64");
+    if (d.quad_decimate < 1.0 || d.quad_decimate > 8.0) {
+        return fail("detection.quad_decimate must be in 1..8");
+    }
+    if (d.quad_sigma < 0.0) return fail("detection.quad_sigma must be >= 0");
+
+    const auto& s = c.selection;
+    if (s.switch_delay_ms < 0) return fail("selection.switch_delay_ms must be non-negative");
+    if (s.dwell_ms < 0) return fail("selection.dwell_ms must be non-negative");
+    if (s.challenger_improvement_ratio < 0.0 || s.challenger_improvement_ratio >= 1.0) {
+        return fail("selection.challenger_improvement_ratio must be in [0, 1)");
+    }
+
+    const auto& m = c.mapping;
+    if (!unit_rect(m.safe_area)) return fail("mapping.hud_safe_area must lie within [0, 1]");
+    if (m.scale <= 0.0) return fail("mapping.scale must be positive");
+    if (m.nominal_distance_m <= 0.0) return fail("mapping.nominal_distance_m must be positive");
+
+    if (c.hud.ui_scale < 0.25 || c.hud.ui_scale > 4.0) return fail("hud.ui_scale must be in 0.25..4");
+    for (float v : {c.hud.background.r, c.hud.background.g, c.hud.background.b, c.hud.background.a}) {
+        if (v < 0.0f || v > 1.0f) return fail("hud.background components must be in [0, 1]");
+    }
+
+    if (c.network.request_timeout_ms <= 0) return fail("network.request_timeout_ms must be positive");
+    if (c.network.maximum_response_bytes <= 0) {
+        return fail("network.maximum_response_bytes must be positive");
+    }
+    if (c.network.allow_redirects) return fail("network.allow_redirects is not supported");
+
+    if (!log::parse_level(c.logging.level)) {
+        return fail("logging.level must be one of debug, info, warn, error");
+    }
+    if (c.logging.format != "json") return fail("logging.format must be \"json\"");
+    return {};
+}
+
+std::string to_json(const Config& c, int indent) {
+    const auto& d = c.detection;
+    json j = {
+        {"site_id", c.site_id},
+        {"camera",
+         {{"device", c.camera.device},
+          {"width", c.camera.width},
+          {"height", c.camera.height},
+          {"fps", c.camera.fps},
+          {"roi", rect_json(c.camera.roi)}}},
+        {"detection",
+         {{"family", d.family},
+          {"confirmation_hits", d.confirmation_hits},
+          {"confirmation_window", d.confirmation_window},
+          {"lost_grace_ms", d.lost_grace_ms},
+          {"track_expiry_ms", d.track_expiry_ms},
+          {"maximum_active_markers", d.maximum_active_markers},
+          {"minimum_decision_margin", d.minimum_decision_margin},
+          {"maximum_hamming", d.maximum_hamming},
+          {"position_smoothing_alpha", d.position_smoothing_alpha},
+          {"threads", d.threads},
+          {"quad_decimate", d.quad_decimate},
+          {"quad_sigma", d.quad_sigma},
+          {"refine_edges", d.refine_edges}}},
+        {"selection",
+         {{"switch_delay_ms", c.selection.switch_delay_ms},
+          {"challenger_improvement_ratio", c.selection.challenger_improvement_ratio},
+          {"dwell_ms", c.selection.dwell_ms}}},
+        {"mapping", mapping_json(c.mapping)},
+        {"hud",
+         {{"ui_scale", c.hud.ui_scale},
+          {"background",
+           json::array({c.hud.background.r, c.hud.background.g, c.hud.background.b,
+                        c.hud.background.a})},
+          {"fullscreen", c.hud.fullscreen},
+          {"hide_cursor", c.hud.hide_cursor},
+          {"font", c.hud.font}}},
+        {"network",
+         {{"base_url", c.network.base_url},
+          {"request_timeout_ms", c.network.request_timeout_ms},
+          {"maximum_response_bytes", c.network.maximum_response_bytes},
+          {"allow_redirects", c.network.allow_redirects},
+          {"verify_certificate", c.network.verify_certificate}}},
+        {"logging", {{"level", c.logging.level}, {"format", c.logging.format}}},
+    };
+    return j.dump(indent);
+}
+
+std::string mapping_fragment_json(const MappingConfig& mapping) {
+    return json{{"mapping", mapping_json(mapping)}}.dump(2);
+}
+
+} // namespace btxr
