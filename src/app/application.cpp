@@ -5,10 +5,18 @@
 #include "diagnostics/log.hpp"
 #include "hud/hud_window.hpp"
 #include "hud/renderer.hpp"
+#include "network/endpoint.hpp"
+#include "network/http_client.hpp"
+#include "network/network_worker.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <thread>
+
+#ifndef BTXR_VERSION
+#define BTXR_VERSION "unknown"
+#endif
 
 namespace btxr {
 namespace {
@@ -41,6 +49,22 @@ SelectionConfig selection_config(const Config& c) {
             Millis(c.selection.dwell_ms)};
 }
 
+std::string_view severity_name(Severity s) {
+    switch (s) {
+    case Severity::Normal:
+        return "normal";
+    case Severity::Info:
+        return "info";
+    case Severity::Warning:
+        return "warning";
+    case Severity::Critical:
+        return "critical";
+    case Severity::Unknown:
+        break;
+    }
+    return "unknown";
+}
+
 void log_mapping(std::string_view event, const MappingConfig& m) {
     log::info("calibration", event,
               {{"scale", m.scale}, {"offset_x", m.offset.x}, {"offset_y", m.offset.y}, {"flip_x", m.flip_x}});
@@ -49,13 +73,15 @@ void log_mapping(std::string_view event, const MappingConfig& m) {
 } // namespace
 
 Application::Application(Config config, ApplicationOptions options)
-    : config_(std::move(config)), options_(options), tracker_(tracker_config(config_)),
-      selection_(selection_config(config_)), mapping_(config_.mapping) {
+    : config_(std::move(config)), options_(std::move(options)), tracker_(tracker_config(config_)),
+      selection_(selection_config(config_)), directory_(DirectoryConfig{}, !options_.token.empty()),
+      mapping_(config_.mapping) {
     input_adapters_.push_back(&keyboard_);
 }
 
 // Out of line so that the adapter types are complete here.
 Application::~Application() {
+    network_.reset();
     renderer_.reset();
     window_.reset();
 }
@@ -134,6 +160,37 @@ bool Application::initialize() {
               {{"font", renderer_->font_path()},
                {"ui_scale", config_.hud.ui_scale},
                {"display", window_->display_name()}});
+
+    // Without a token the HUD runs unauthenticated and sends no requests
+    // (spec 12.1).
+    if (options_.token.empty()) {
+        log::warn("network", "network_disabled", {{"reason", "no_token"}});
+        return true;
+    }
+    auto endpoint = check_transport_policy(config_.network);
+    if (!endpoint) {
+        // validate() already enforces this; kept as a guard.
+        log::error("network", "endpoint_rejected", {{"error", endpoint.error()}});
+        return false;
+    }
+    auto client = HttpClient::create({*endpoint, config_.network.request_timeout_ms,
+                                      static_cast<std::size_t>(config_.network.maximum_response_bytes),
+                                      config_.network.verify_certificate, "BeastTagXR/" BTXR_VERSION},
+                                     options_.token);
+    // The header list inside the client now holds the only copy.
+    options_.token.clear();
+    options_.token.shrink_to_fit();
+    if (!client) {
+        log::error("network", "http_client_failed", {{"error", client.error()}});
+        std::fprintf(stderr, "beasttagxr: %s\n", client.error().c_str());
+        return false;
+    }
+    network_ = std::make_unique<NetworkWorker>(std::move(*client));
+    log::info("network", "network_ready",
+              {{"base_url", config_.network.base_url},
+               {"development_mode", config_.network.development_mode},
+               {"verify_certificate", config_.network.verify_certificate},
+               {"request_timeout_ms", config_.network.request_timeout_ms}});
     return true;
 }
 
@@ -145,6 +202,7 @@ int Application::run() {
     const TimePoint now = Clock::now();
     last_frame_time_ = now;
     stats_since_ = now;
+    start_time_ = now;
     if (options_.start_in_calibration) {
         enter_calibration(now);
     }
@@ -176,6 +234,7 @@ void Application::loop() {
         tracker_.expire(now, expiry);
         log_tracker_events(expiry, false);
         update_selection(now);
+        sync_devices(now);
         render(now);
         log_stats(now, false);
 
@@ -218,10 +277,12 @@ void Application::handle_hud_action(InputAction action, TimePoint now) {
         quit_ = true;
         break;
     case InputAction::Refresh:
+        refresh_selected(now);
+        break;
     case InputAction::NextItem:
     case InputAction::PreviousItem:
     case InputAction::Activate:
-        // Device data and actions arrive in later phases.
+        // Action menus arrive in phase 3.
         break;
     }
 }
@@ -371,6 +432,118 @@ void Application::update_selection(TimePoint now) {
     }
 }
 
+void Application::sync_devices(TimePoint now) {
+    if (network_) {
+        for (const ApiResult& result : network_->take_results()) {
+            handle_result(result, now);
+        }
+    }
+    for (const Track* t : tracker_.confirmed_tracks()) {
+        directory_.want(t->id, now);
+    }
+    submit_requests(now);
+}
+
+void Application::submit_requests(TimePoint now) {
+    for (ApiRequest& request : directory_.take_requests()) {
+        const std::string path = request.path();
+        const std::uint64_t id = request.id;
+        const std::string_view kind = to_string(request.kind);
+        if (network_ && network_->submit(request)) {
+            log::debug("network", "request_queued", {{"request_id", id}, {"kind", kind}, {"path", path}});
+            continue;
+        }
+        log::warn("network", "request_rejected",
+                  {{"request_id", id},
+                   {"kind", kind},
+                   {"path", path},
+                   {"rejected_total", network_ ? network_->rejected_count() : 0}});
+        handle_result(local_failure(request, FailureKind::QueueFull, "Request queue full"), now);
+    }
+}
+
+void Application::handle_result(const ApiResult& result, TimePoint now) {
+    const DirectoryUpdate update = directory_.apply(result, now);
+    const MarkerId& m = result.marker;
+    if (const auto* binding = std::get_if<MarkerBinding>(&result.outcome)) {
+        log::info("network", "marker_resolved",
+                  {{"site_id", m.site_id},
+                   {"family", m.family},
+                   {"tag_id", m.tag_id},
+                   {"device_id", binding->device_id},
+                   {"binding_version", binding->binding_version},
+                   {"latency_ms", result.latency_ms}});
+    } else if (const auto* device = std::get_if<Device>(&result.outcome)) {
+        const auto invalid =
+            std::ranges::count_if(device->fields, [](const DeviceField& f) { return !f.valid(); });
+        log::info("network", "device_loaded",
+                  {{"device_id", device->device_id},
+                   {"version", device->version},
+                   {"name", device->name.value_or("")},
+                   {"status_code", device->status.code},
+                   {"severity", severity_name(device->status.severity)},
+                   {"fields", device->fields.size()},
+                   {"invalid_fields", invalid},
+                   {"actions", device->actions.size()},
+                   {"latency_ms", result.latency_ms}});
+        for (const DeviceField& f : device->fields) {
+            if (!f.valid()) {
+                log::warn("network", "field_invalid",
+                          {{"device_id", device->device_id},
+                           {"field_id", f.id},
+                           {"reason", f.invalid_reason.value_or("")}});
+            }
+        }
+    } else if (const ApiFailure* f = result.failure()) {
+        log::warn("network", "request_failed",
+                  {{"request_id", result.request_id},
+                   {"kind", to_string(result.kind)},
+                   {"site_id", m.site_id},
+                   {"family", m.family},
+                   {"tag_id", m.tag_id},
+                   {"device_id", result.device_id},
+                   {"failure", to_string(f->kind)},
+                   {"http_status", f->http_status},
+                   {"error_code", f->error_code},
+                   {"correlation_id", f->correlation_id},
+                   {"message", f->message},
+                   {"detail", f->detail},
+                   {"transient", f->transient},
+                   {"latency_ms", result.latency_ms}});
+    }
+
+    if (update.stale) {
+        log::debug("network", "stale_result_ignored", {{"request_id", result.request_id}});
+    }
+    if (update.auth_rejected) {
+        const ApiFailure* f = result.failure();
+        log::error("auth", "authentication_rejected",
+                   {{"http_status", f ? f->http_status : 0}, {"error_code", f ? f->error_code : ""}});
+        notify("Authentication rejected: device data hidden", now, kErrorColor);
+    }
+    if (update.refresh_failed) {
+        const ApiFailure* f = result.failure();
+        notify("Refresh failed: " + (f ? f->message : std::string("unknown error")), now, kWarnColor);
+    }
+}
+
+void Application::refresh_selected(TimePoint now) {
+    const auto& selected = selection_.state().selected;
+    if (!selected) {
+        return;
+    }
+    if (!directory_.refresh(*selected, now)) {
+        notify(directory_.auth() == AuthState::Missing ? "No token: device data unavailable"
+                                                       : "Authentication rejected: restart required",
+               now, kWarnColor);
+        return;
+    }
+    log::info("network", "refresh_requested",
+              {{"site_id", selected->site_id}, {"family", selected->family}, {"tag_id", selected->tag_id}});
+    notify("Refreshing tag " + std::to_string(selected->tag_id), now);
+    submit_requests(now);
+}
+
 void Application::notify(std::string text, TimePoint now, Color color) {
     notifications_.push_back({std::move(text), color, now + kNotificationTime});
     while (notifications_.size() > kMaxNotifications) {
@@ -407,6 +580,11 @@ void Application::render(TimePoint now) {
     in.aspect = static_cast<double>(w) / h;
     in.tracks = tracker_.confirmed_tracks();
     in.selection = selection_.state();
+    in.auth = directory_.auth();
+    in.time_s = std::chrono::duration<double>(now - start_time_).count();
+    for (const Track* t : in.tracks) {
+        in.devices.emplace(t->id, directory_.view(t->id));
+    }
     in.camera_description = camera_description_;
     for (const Notification& n : notifications_) {
         in.notifications.push_back({n.text, n.color});

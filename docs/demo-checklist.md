@@ -76,6 +76,43 @@ Record the date, commit, camera, and display for each run.
 - [ ] With `BEASTTAGXR_TOKEN` set, only `"present": true` is logged and never the value
 - [ ] `--require-auth` without the variable exits with status 2
 
-## Phase 2+: REST panel display and mock actions
+## Phase 2: REST panel display
 
-Added when those phases are implemented.
+Start the mock service first: `scripts/mock-service.bb` (it logs every
+request to stderr). Print tags 0–7 with `--site building-a`. Unless stated
+otherwise, run
+`BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/videoN`.
+
+### Configuration and authentication
+
+- [ ] `--base-url http://example.org` exits with status 2 and explains the HTTPS policy
+- [ ] `--base-url http://127.0.0.1:8765` without `--dev-network` exits with status 2
+- [ ] Without `BEASTTAGXR_TOKEN`: `network_disabled` is logged, rings have an amber `!`, no panel opens after dwell, and the top-right indicator asks for `BEASTTAGXR_TOKEN`
+- [ ] With a real JWT, `token_claims` logs subject, issuer, audience and expiry, and never the token (`grep` the logs for its first characters)
+- [ ] `BEASTTAGXR_TOKEN=expired`: the first lookup logs `authentication_rejected`, all rings become unavailable, panels close, and the indicator asks to reauthenticate and restart
+
+### Device data
+
+- [ ] Tag 0 (laser cutter): green ring, and after dwell a panel titled "Laser Cutter" with status "Available", four fields and "Updated 2026-11-09 11:40:00Z"
+- [ ] Tag 1 (3D printer): amber ring and status "Filament low"
+- [ ] Tag 2 (compressor): red ring; "Pressure" and "Operating hours" show an amber `Invalid`; `field_invalid` is logged twice
+- [ ] Tag 3 resolves to the same laser cutter: the mock logs only one `GET /devices/laser-cutter`
+- [ ] Tag 7 (notice board, no name): blue ring, panel titled "Tag 7"
+- [ ] Tag 4 (unbound): warning ring; panel "Unavailable" with reason "Tag 4 is not registered"
+- [ ] Tag 5 (slow device): pulsing gray ring and no panel while loading; after about 3 s, "Service timed out"; after about 10 s more it is retried automatically
+- [ ] Tag 6 (broken response): "Invalid service response"; `request_failed` logs `device.status is required`
+- [ ] A selected tag whose panel was dwell-opened while loading shows its panel as soon as the data arrives
+- [ ] `R` on a live tag shows "Refreshing tag N", keeps the data visible, and the mock logs a new device request
+- [ ] Stopping the mock service, then pressing `R` on a live tag: the data stays and a "Refresh failed" notification appears
+- [ ] Starting the client before the mock service: rings recover within about 10 s once the service is up
+- [ ] Detection, rendering and selection stay fluid while requests time out
+- [ ] Shutdown (`Q`) during a slow request exits promptly with status 0
+
+### Real service (HTTPS)
+
+- [ ] Against the real HTTPS service, certificate and hostname verification succeed and the panels match the service data
+- [ ] A redirecting endpoint is reported as "Redirect rejected" and is not followed
+
+## Phase 3: mock actions
+
+Added when that phase is implemented.

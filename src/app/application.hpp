@@ -7,6 +7,7 @@
 #include "detection/selection.hpp"
 #include "hud/calibration.hpp"
 #include "input/keyboard_adapter.hpp"
+#include "network/device_directory.hpp"
 
 #include <deque>
 #include <memory>
@@ -19,15 +20,20 @@ namespace btxr {
 
 class AprilTagDetector;
 class HudWindow;
+class NetworkWorker;
 class Renderer;
 class V4l2Camera;
 
 struct ApplicationOptions {
     bool start_in_calibration = false;
+    // Bearer token from the environment; empty runs unauthenticated
+    // (spec 12.1). Never logged.
+    std::string token;
 };
 
-// Owns the subsystems and runs the single-threaded main loop (spec 15.3):
-// SDL events, nonblocking capture, newest-frame detection, and rendering.
+// Owns the subsystems and runs the main loop (spec 15.3): SDL events,
+// nonblocking capture, newest-frame detection, and rendering. HTTP requests
+// run on the network worker thread; their results are applied here.
 class Application {
 public:
     Application(Config config, ApplicationOptions options);
@@ -52,6 +58,10 @@ private:
     void poll_camera(TimePoint now);
     void process_frame(TimePoint now);
     void update_selection(TimePoint now);
+    void sync_devices(TimePoint now);
+    void submit_requests(TimePoint now);
+    void handle_result(const ApiResult& result, TimePoint now);
+    void refresh_selected(TimePoint now);
     void log_tracker_events(const TrackerEvents& events, bool from_update);
     void notify(std::string text, TimePoint now, Color color = {1.0f, 1.0f, 1.0f, 1.0f});
     void fail(std::string message, TimePoint now);
@@ -65,11 +75,13 @@ private:
     std::unique_ptr<AprilTagDetector> detector_;
     std::unique_ptr<HudWindow> window_;
     std::unique_ptr<Renderer> renderer_;
+    std::unique_ptr<NetworkWorker> network_;
     KeyboardAdapter keyboard_;
     std::vector<InputAdapter*> input_adapters_;
 
     MarkerTracker tracker_;
     SelectionController selection_;
+    DeviceDirectory directory_;
     MappingConfig mapping_;
     std::optional<CalibrationSession> calibration_;
     AppMode mode_ = AppMode::Hud;
@@ -87,6 +99,7 @@ private:
     TimePoint fatal_deadline_{};
     bool quit_ = false;
     int exit_code_ = 0;
+    TimePoint start_time_{};
 
     // Statistics for periodic debug logging.
     TimePoint stats_since_{};

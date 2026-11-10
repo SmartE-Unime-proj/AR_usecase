@@ -19,7 +19,8 @@ threads_dep = dependency('threads')
 
 # ---------------------------------------------------------------------------
 # Core library: domain logic with no SDL, V4L2, or AprilTag dependency.
-# nlohmann/json is confined to src/config/config.cpp.
+# nlohmann/json is confined to src/config/config.cpp and the network
+# parsing files (api_schema.cpp, jwt.cpp).
 # ---------------------------------------------------------------------------
 core_sources = files(
   'src/app/cli.cpp',
@@ -33,6 +34,11 @@ core_sources = files(
   'src/hud/text_sanitize.cpp',
   'src/input/keyboard_adapter.cpp',
   'src/model/marker_id.cpp',
+  'src/network/api_protocol.cpp',
+  'src/network/api_schema.cpp',
+  'src/network/device_directory.cpp',
+  'src/network/endpoint.cpp',
+  'src/network/jwt.cpp',
 )
 
 core_lib = static_library(
@@ -47,14 +53,17 @@ core_dep = declare_dependency(
 )
 
 # ---------------------------------------------------------------------------
-# Application: V4L2 capture, AprilTag adapter, SDL3/OpenGL HUD.
+# Application: V4L2 capture, AprilTag adapter, SDL3/OpenGL HUD, cpr/libcurl.
 # ---------------------------------------------------------------------------
 hud_opt = get_option('hud')
 sdl3_dep = dependency('sdl3', version: '>= 3.2.0', required: hud_opt)
 sdl3_ttf_dep = dependency('sdl3-ttf', version: '>= 3.2.0', required: hud_opt)
 epoxy_dep = dependency('epoxy', required: hud_opt)
+# cpr wraps libcurl; the adapter also sets a few curl options directly.
+# 7.85 adds CURLOPT_PROTOCOLS_STR, used to pin the request scheme.
+curl_dep = dependency('libcurl', version: '>= 7.85.0', required: hud_opt)
 
-if sdl3_dep.found() and sdl3_ttf_dep.found() and epoxy_dep.found()
+if sdl3_dep.found() and sdl3_ttf_dep.found() and epoxy_dep.found() and curl_dep.found()
   # Prefer a system AprilTag; otherwise build the pinned upstream release
   # through Meson's CMake integration (subprojects/apriltag.wrap).
   apriltag_sys = dependency('apriltag', method: 'pkg-config', required: false)
@@ -82,6 +91,28 @@ if sdl3_dep.found() and sdl3_ttf_dep.found() and epoxy_dep.found()
     apriltag_dep = apriltag_proj.dependency('apriltag')
   endif
 
+  # cpr (spec 17.3) is not packaged in Gentoo: prefer an installed copy,
+  # otherwise build the pinned release (subprojects/cpr.wrap) against the
+  # system libcurl (D-014).
+  cpr_dep = dependency('cpr', required: false)
+  if not cpr_dep.found()
+    cmake = import('cmake')
+    cpr_opts = cmake.subproject_options()
+    cpr_opts.add_cmake_defines({
+      'BUILD_SHARED_LIBS': false,
+      'CMAKE_POSITION_INDEPENDENT_CODE': true,
+      'CPR_USE_SYSTEM_CURL': true,
+      'CPR_CURL_NOSIGNAL': true,
+      'CPR_BUILD_TESTS': false,
+      'CPR_ENABLE_LINTING': false,
+    })
+    cpr_opts.set_override_option('warning_level', '0')
+    cpr_opts.set_override_option('werror', 'false')
+    cpr_opts.append_compile_args('cpp', '-w')
+    cpr_proj = cmake.subproject('cpr', options: cpr_opts)
+    cpr_dep = cpr_proj.dependency('cpr')
+  endif
+
   app_sources = files(
     'src/app/application.cpp',
     'src/app/main.cpp',
@@ -90,6 +121,8 @@ if sdl3_dep.found() and sdl3_ttf_dep.found() and epoxy_dep.found()
     'src/hud/hud_window.cpp',
     'src/hud/renderer.cpp',
     'src/hud/text_renderer.cpp',
+    'src/network/http_client.cpp',
+    'src/network/network_worker.cpp',
   )
 
   executable(
@@ -102,6 +135,8 @@ if sdl3_dep.found() and sdl3_ttf_dep.found() and epoxy_dep.found()
       sdl3_dep,
       sdl3_ttf_dep,
       epoxy_dep,
+      cpr_dep,
+      curl_dep,
       threads_dep,
     ],
     cpp_args: '-DBTXR_VERSION="' + meson.project_version() + '"',
@@ -120,11 +155,17 @@ if doctest_dep.found()
     'unit_tests',
     files(
       'tests/unit/main.cpp',
+      'tests/unit/test_api_protocol.cpp',
+      'tests/unit/test_api_schema.cpp',
       'tests/unit/test_calibration.cpp',
       'tests/unit/test_config.cpp',
+      'tests/unit/test_device_directory.cpp',
+      'tests/unit/test_endpoint.cpp',
+      'tests/unit/test_jwt.cpp',
       'tests/unit/test_keyboard.cpp',
       'tests/unit/test_mapping.cpp',
       'tests/unit/test_marker_id.cpp',
+      'tests/unit/test_scene_builder.cpp',
       'tests/unit/test_selection.cpp',
       'tests/unit/test_text_sanitize.cpp',
       'tests/unit/test_tracker.cpp',

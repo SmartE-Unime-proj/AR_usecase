@@ -128,3 +128,41 @@ TEST_CASE("command-line parsing errors") {
     CHECK(*ok->config_path == "x.json");
     CHECK(*ok->camera_fps == 30);
 }
+
+TEST_CASE("network configuration and transport policy") {
+    Config c;
+    CHECK_FALSE(c.network.development_mode);
+    auto r =
+        apply_json_config(c, R"({"network": {"base_url": "http://127.0.0.1:8765", "development_mode": true,
+                                                  "verify_certificate": false}})");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    CHECK(c.network.development_mode);
+    CHECK(validate(c).has_value());
+
+    c.network.development_mode = false;
+    auto plain = validate(c);
+    REQUIRE_FALSE(plain.has_value());
+    CHECK(plain.error().find("network.base_url") != std::string::npos);
+
+    c = {};
+    c.network.base_url = "https://devices.example.org/api?x";
+    CHECK_FALSE(validate(c).has_value());
+    c = {};
+    c.network.maximum_response_bytes = 65537; // Above the 64 KiB bound (spec 11.9).
+    CHECK_FALSE(validate(c).has_value());
+    c = {};
+    c.network.request_timeout_ms = 60000;
+    CHECK_FALSE(validate(c).has_value());
+}
+
+TEST_CASE("command-line network overrides") {
+    std::array<std::string_view, 3> args{"--base-url", "http://localhost:8765", "--dev-network"};
+    auto cli = parse_cli(args);
+    REQUIRE(cli.has_value());
+    Config c;
+    apply_cli_overrides(c, *cli);
+    CHECK(c.network.base_url == "http://localhost:8765");
+    CHECK(c.network.development_mode);
+    CHECK(validate(c).has_value());
+}

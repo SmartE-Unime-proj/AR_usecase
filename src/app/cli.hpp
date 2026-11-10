@@ -21,6 +21,8 @@ struct CliOptions {
     std::optional<std::string> site_id;
     std::optional<std::string> log_level;
     std::optional<bool> fullscreen;
+    std::optional<std::string> base_url;
+    bool dev_network = false;
     bool calibrate = false;
     bool require_auth = false;
 

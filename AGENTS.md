@@ -15,13 +15,14 @@ phases add authenticated REST device data (phase 2), typed parameterless
 mock actions (phase 3) and the glasses' HID buttons (phase 4). This is a 2D
 HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
 
-**Current status: phase 1 complete** (see `CHANGELOG.md`). Phase 2 is next.
+**Current status: phase 2 complete** (see `CHANGELOG.md`). Phase 3 is next.
 
 ## Key documents
 
 | Document | Purpose |
 |---|---|
 | `docs/BeastTagXR-Specification.md` | Authoritative requirements. Phases are in section 22 |
+| `docs/api.md` | Formal REST API contract (`docs/openapi.yaml` is the machine-readable form) |
 | `docs/architecture.md` | How the code is structured and how data flows |
 | `docs/decisions.md` | Log of implementation decisions (D-NNN) |
 | `docs/configuration.md` | Every config key and CLI option |
@@ -33,9 +34,11 @@ HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
 
 - Gentoo Linux, Wayland/River, Meson 1.12, Clang 22 (preferred; GCC 16 must
   also build), C++23 (`std::expected`, ranges, `<=>`).
-- System dependencies: SDL3, SDL3_ttf, libepoxy, nlohmann_json, doctest, V4L2
-  headers. AprilTag comes from `pkg-config` or the pinned CMake subproject
-  `subprojects/apriltag.wrap` (v3.4.5).
+- System dependencies: SDL3, SDL3_ttf, libepoxy, libcurl (>= 7.85),
+  nlohmann_json, doctest, V4L2 headers. AprilTag comes from `pkg-config` or
+  the pinned CMake subproject `subprojects/apriltag.wrap` (v3.4.5). cpr
+  likewise comes from an installed copy or the pinned CMake subproject
+  `subprojects/cpr.wrap` (1.14.2, built against the system libcurl; D-014).
 - Dev cameras on the reference laptop: `/dev/video0` is a YUYV webcam
   (640x480 and 640x360 only). `/dev/video2` is a GREY IR camera and is
   rejected (no YUV422). The VITURE camera path differs; use
@@ -53,6 +56,8 @@ build/beasttagxr --camera /dev/video0 --windowed --calibrate --log-level debug
 build/beasttagxr --list-formats --camera /dev/video0
 build/beasttagxr --print-config --config config/beasttagxr.example.json
 scripts/make-tag-sheet.bb --ids 0-11 --size 50 --site building-a --output tags.pdf
+scripts/mock-service.bb --port 8765          # mock device service (docs/api.md 9)
+BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 ```
 
 Before handing work back: the build must succeed with **both** Clang and
@@ -66,12 +71,12 @@ clang-tidy must report no new warnings.
   `btxr_core` (see `core_sources` in `meson.build`). It is pure, never does
   I/O, and takes the current time as a `TimePoint now` parameter. It never
   calls `Clock::now()` itself. Adapters (V4L2, AprilTag, SDL, OpenGL,
-  SDL_ttf, future cpr/HID) stay thin and translate to project types at the
+  SDL_ttf, cpr, future HID) stay thin and translate to project types at the
   boundary.
 - **No third-party types in public headers** (D-020, spec 15.2). Use pimpl
   or opaque fields. nlohmann/json is used only in `src/config/config.cpp`
-  (and in the future network parsing `.cpp` files). Do not use it in the
-  logger.
+  and the network parsers (`src/network/api_schema.cpp`, `src/network/jwt.cpp`).
+  Do not use it in the logger.
 - `Application` is the only coordinator. Composition logic belongs in
   `build_scene()` (core), drawing in `Renderer` (shell).
 - Prefer free functions and plain structs. Use classes only for owned state
@@ -138,6 +143,10 @@ clang-tidy must report no new warnings.
   `#include <apriltag.h>`.
 - AprilTag's CMake build enables `-Werror`; the subproject options disable
   it. Do not re-enable it.
+- cpr must be configured with `CPR_USE_SYSTEM_CURL=ON`; otherwise its CMake
+  build downloads and builds its own curl. `http_client.cpp` also sets a few
+  options directly on cpr's curl handle (protocol pinning, size limit,
+  `NOPROXY`) that cpr does not expose.
 - In `.bb` scripts, `babashka.fs/glob` does not match a plain
   `"apriltag-*"` pattern as expected; use `fs/list-dir`. Pass
   `:coerce :string` for CLI options that may look numeric.

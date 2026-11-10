@@ -51,6 +51,16 @@ owner's confirmation).
 ### D-012 — OpenGL 3.3 core loaded through libepoxy (2026-11-10, Accepted)
 *Decision:* The renderer uses a 3.3 core context and two tiny shaders (vertex-colored triangles; textured quads for text and preview). Function loading uses libepoxy, which was already installed and works with both EGL (Wayland) and GLX. 4× MSAA is requested, with a fallback to none.
 
+### D-013 — libcurl instead of cpr for HTTPS (2026-11-10, Superseded by D-014)
+*Context:* Spec 17.3 lists cpr, but cpr is not packaged in `::gentoo` or `::guru`, and D-005 forbids unpackaged dependencies without the owner's consent. libcurl (which cpr wraps) is installed system-wide.
+*Decision:* `src/network/http_client.cpp` uses libcurl (>= 7.85, for `CURLOPT_PROTOCOLS_STR`) directly behind the `HttpClient` pimpl. libcurl is required only for the application target, so `-Dhud=disabled` builds still need nothing beyond the core dependencies.
+*Consequences:* Spec 15.2 still holds: no curl types leave the adapter. Switching to cpr later touches only `http_client.cpp` and `meson.build`. Awaiting the owner's confirmation.
+
+### D-014 — cpr through a pinned CMake subproject (2026-11-10, Accepted)
+*Context:* The owner chose cpr, as in spec 17.3, over D-013. cpr is still not packaged in `::gentoo` or `::guru`, so the owner's choice also approves a wrap under D-005.
+*Decision:* `meson.build` uses an installed cpr if Meson finds one (pkg-config or CMake). Otherwise it builds `subprojects/cpr.wrap` (1.14.2, SHA-256 pinned) as a static library through `cmake.subproject`, with `CPR_USE_SYSTEM_CURL=ON` (no bundled curl download), `CPR_CURL_NOSIGNAL=ON`, tests off and warnings silenced. `HttpClient` uses a `cpr::Session` for headers, timeouts, redirects (off), TLS options (TLS 1.2 or newer, peer and host verification), a size-limited write callback and a cancellation progress callback. Hardening that cpr does not expose (`CURLOPT_PROTOCOLS_STR`, `CURLOPT_MAXFILESIZE_LARGE`, `CURLOPT_NOPROXY` for loopback, `CURLOPT_NOSIGNAL`) is set on the session's curl handle, so the app also links libcurl directly (>= 7.85).
+*Consequences:* The first `meson setup` downloads the cpr tarball, as for AprilTag. No cpr or curl types leave `http_client.cpp`. Behaviour is identical to D-013; the same mock, TLS, redirect and size-limit checks were repeated against the cpr build.
+
 ## Architecture
 
 ### D-020 — Third-party types stay out of public headers (2026-11-10, Accepted)
@@ -69,6 +79,15 @@ owner's confirmation).
 
 ### D-024 — Keyboard adapter receives toolkit-free `KeyPress` values (2026-11-10, Accepted)
 *Decision:* `HudWindow` maps SDL keycodes to a small `Key` enum. The pure `translate_key(press, mode)` holds the fixed bindings. The adapter is told the active mode because arrow keys mean different things in HUD and calibration modes.
+
+### D-025 — One network worker thread with a bounded queue (2026-11-10, Accepted)
+*Context:* Spec 15.3–15.4 require asynchronous HTTP with a bounded queue and immutable results.
+*Decision:* `NetworkWorker` owns one thread and one reused HTTP session (`cpr::Session`). It takes `ApiRequest`s from a FIFO of at most 16 entries, performs them one at a time, classifies and parses the response on the worker thread (`interpret_response`), and publishes `ApiResult` values tagged with the request id. The main loop collects results once per iteration and does all logging. A full queue is reported back as a transient `QueueFull` failure. On shutdown, a progress callback aborts the transfer in flight.
+*Consequences:* No shared mutable domain state between threads. Requests are serialized, so a dead service delays later lookups by up to the timeout each; this is acceptable for at most five markers.
+
+### D-026 — Device cache and request policy in the core (2026-11-10, Accepted)
+*Decision:* `DeviceDirectory` (core, pure, time injected) owns the binding cache (by `MarkerId`), the device cache (by `device_id`) and the authentication state. It decides which requests to issue and applies results. A result is applied only if its request id matches the entry's pending request; anything else is ignored as stale. `build_scene()` receives a `DeviceView` per confirmed marker.
+*Consequences:* Request policy, sharing, retries and authentication loss are unit-tested without threads or sockets.
 
 ## Capture
 
@@ -113,8 +132,11 @@ owner's confirmation).
 ### D-051 — Extra key bindings and auto-repeat (2026-11-10, Accepted)
 *Decision:* `C` emits `EnterCalibration` and `Q` emits `ExitApplication`; the spec does not bind these. Auto-repeat is honored only for the calibration offset and scale keys, so a held Enter or Escape fires once.
 
-### D-052 — Phase 1 actions without targets (2026-11-10, Accepted)
+### D-052 — Phase 1 actions without targets (2026-11-10, Superseded by D-053)
 *Decision:* `NextItem`, `PreviousItem`, `Activate` and `Refresh` are accepted but do nothing (logged at debug) until phases 2 and 3.
+
+### D-053 — Refresh in phase 2 (2026-11-10, Accepted)
+*Decision:* `Refresh` acts on the selected marker, whether or not its panel is open. It fetches the device again or, if the binding failed, resolves the binding again. A transient notification confirms it. `NextItem`, `PreviousItem` and `Activate` still do nothing until phase 3.
 
 ## Mapping, calibration and HUD
 
@@ -128,11 +150,16 @@ owner's confirmation).
 ### D-062 — Resolution-independent sizing (2026-11-10, Accepted)
 *Decision:* One UI unit is `window_height / 1000 * ui_scale`. Fonts are resized whenever the window height changes, because the user moves the window to the VITURE output after startup.
 
-### D-063 — Phase 1 panel content (2026-11-10, Accepted)
+### D-063 — Phase 1 panel content (2026-11-10, Superseded by D-065)
 *Decision:* With no device service, every mark uses the `unknown` (gray) severity. After dwell, the panel shows "Tag N", the scoped identity, the status "No device data" or "LOST", the center distance, the decision margin, the camera position, and the footer "Device service not connected (phase 1)". Lost marks use a dashed ring and a "LOST" label in amber.
 
 ### D-064 — HUD text repertoire (2026-11-10, Accepted)
 *Decision:* Text is sanitized to printable ASCII plus U+00A0–U+017F. Invalid UTF-8, control characters and other code points become `?`. Text is truncated with `...` (at 200 code points in the renderer).
+
+### D-065 — Phase 2 marks and panel (2026-11-10, Accepted)
+*Context:* Spec 5.8 names the states but leaves their exact rendering open.
+*Decision:* A live mark uses its severity color. A loading mark is neutral gray and pulses between 35 % and 100 % opacity every 1.2 s. An unavailable mark is neutral gray with an amber `!` in its center. Lost marks keep the phase 1 dashed ring and `LOST` label. A panel opens only for live or unavailable markers. A loading marker keeps `panel_open` set, so its panel appears as soon as data arrives, without another dwell. Without a token, or after a `401`, no panel opens, and a persistent indicator at the top right of the safe area explains what to do. The live panel shows the name (or `Tag N`), the scoped identity plus the device id, the status label in the severity color (`LOST  -  label` when lost), the fields (invalid ones as an amber `Invalid`), and a footer with the update time and `Refreshing...`. The unavailable panel shows `Unavailable` and the reason. The panel widens to fit its text, up to 90 % of the display, and puts a field's value on its own line if the row still does not fit.
+*Consequences:* Phase 1 diagnostic rows (center distance, margin, camera position) are gone from the panel; calibration mode still shows them.
 
 ## Configuration and CLI
 
@@ -142,11 +169,54 @@ owner's confirmation).
 ### D-071 — Configuration extensions (2026-11-10, Accepted)
 *Decision:* Added `hud.font` (empty means search a built-in list of system fonts) and the detector tuning keys (`threads`, `quad_decimate`, `quad_sigma`, `refine_edges`).
 
-### D-072 — Exit codes and diagnostics (2026-11-10, Accepted)
+### D-072 — Exit codes and diagnostics (2026-11-10, Superseded by D-073)
 *Decision:* Exit status is 0 for a normal exit, 1 for a runtime or initialization failure, and 2 for a usage or configuration error. The diagnostic commands are `--list-formats`, `--print-config`, `--version` and `--help`. `--require-auth` checks only that `BEASTTAGXR_TOKEN` is non-empty. The token's value is never read further or logged.
+
+### D-073 — Exit codes, diagnostics and token handling in phase 2 (2026-11-10, Accepted)
+*Decision:* Exit codes, diagnostic commands and `--require-auth` are unchanged from D-072. `main()` passes the token to `Application`, which hands it to `HttpClient` and then clears its own copy. Inside the client, the token exists only in the curl header list. `main()` decodes the JWT payload without verifying it and logs only `sub`, `iss`, `aud`, `exp`, `nbf` and whether `exp` has passed (`token_claims`, at warn level if it has). An expired `exp` is not treated as a rejection; only the service decides (spec 12.3). A base URL that breaks the HTTPS policy is a configuration error (exit 2).
+
+### D-074 — Network configuration additions (2026-11-10, Accepted)
+*Decision:* `network.development_mode` (default false, also `--dev-network`) is the explicit switch of spec 12.4. `--base-url` overrides `network.base_url`. `network.maximum_response_bytes` is limited to 1..65536 (spec 11.9), and `network.request_timeout_ms` to 1..30000.
+
+## Network and device service
+
+### D-090 — API contract details (2026-11-10, Accepted)
+*Context:* Spec 3.1 asks for a formal REST API specification. Spec 11 gives examples but leaves required fields, identifier formats and rejection granularity open.
+*Decision:* `docs/api.md` is the contract and `docs/openapi.yaml` its machine-readable form. The main choices are:
+- `device_id` and `action_instance_id` are restricted to `[A-Za-z0-9._-]{1,64}`, so they can be put into URL paths without escaping.
+- Status codes and field ids follow the action-id pattern.
+- Bindings must echo the requested identity.
+- `schema_version` must be 1.
+- `name`, `fields`, `updated_at` and `actions` are optional.
+- Length limits are counted in code points.
+- An unknown severity becomes `unknown` rather than rejecting the response.
+- `updated_at` must be RFC 3339.
+- Structural violations (required properties, list limits, label lengths, duplicate ids) reject the whole response. Value problems (type mismatch, out of bounds, an over-long display text, an unknown field type) invalidate only that field.
+- `error.message` is truncated to 256 characters instead of being rejected.
+- Phase 2 parses and validates actions but does not display them.
+*Consequences:* A service author can implement against `docs/api.md` alone. Changing any of these choices needs a new `schema_version` (docs/api.md 8). Confirmed by the owner.
+
+### D-091 — Failure handling and retries (2026-11-10, Accepted)
+*Context:* Spec 5.8 and 13 rule out an automatic refresh cadence but say nothing about retrying failures.
+*Decision:*
+- A `401` is global: all cached data is dropped, requests stop, and the HUD asks for a restart.
+- A `403` or `404` affects only that marker or device.
+- Timeouts, connection and TLS failures, `429`, `5xx`, `error.retryable: true` and a full queue are *transient*: they are retried automatically while the marker stays confirmed, at most every 10 s.
+- All other failures (`4xx`, invalid responses, redirects, oversized bodies) are retried only by `Refresh`.
+- Valid device data is never refreshed automatically. A failed refresh keeps the old data and shows a notification.
+*Consequences:* The HUD recovers by itself if the service starts after the client, without polling healthy devices.
+
+### D-092 — HTTPS policy enforcement (2026-11-10, Accepted)
+*Decision:* `check_transport_policy()` (core) parses `network.base_url` (`scheme://host[:port][/path]`, without user information, query or fragment) and accepts `http` or `verify_certificate: false` only with `development_mode` and a loopback host (`localhost`, a `127.0.0.0/8` dotted quad, or `[::1]`). The HTTP adapter (D-014) pins the allowed protocol to the base URL's scheme, disables redirects, requires TLS 1.2 or newer, verifies peer and hostname unless allowed otherwise, aborts bodies above the size limit, and bypasses proxies for loopback hosts so a development token is never sent to a proxy in plaintext. Any `3xx` response is a failure.
+
+### D-093 — Cache bounds (2026-11-10, Accepted)
+*Decision:* The binding and device caches each hold at most 64 entries. When an insertion exceeds that, the least recently used entry without a pending request is evicted. An evicted marker is simply looked up again if it is confirmed later.
 
 ## Tooling
 
 ### D-080 — Tag sheet generator (2026-11-10, Accepted)
 *Decision:* `scripts/make-tag-sheet.bb` (babashka plus `rsvg-convert`) reads codes and bit layouts directly from the pinned AprilTag C sources, renders them exactly like `apriltag_to_image()`, and writes vector SVG pages in millimetres that are combined into an A4 PDF. The tag size is the outer edge of the black border (AprilTag convention). Each tag has a one-cell extra quiet zone, a dashed cut guide and a label, and each page has a 100 mm scale bar for checking print scaling.
 *Consequences:* Any supported family and ID can be printed. Output was verified by running the detector on rasterized pages (all tags decoded with Hamming distance 0).
+
+### D-081 — Mock device service (2026-11-10, Accepted)
+*Decision:* `scripts/mock-service.bb` uses babashka's bundled http-kit and cheshire, so it needs nothing new. It listens on loopback only and serves `docs/api.md` §4–5 from `scripts/mock-service-data.json`. Per-device `_mock` options add a delay or replace the body with a raw (invalid) one. The data covers each HUD state: severities, a shared device, invalid fields, an unbound marker, a timeout and a schema violation. Any non-empty token is accepted except `expired` (`401`). `POST /action-invocations` returns `501` until phase 3.

@@ -52,7 +52,8 @@
     "request_timeout_ms": 3000,
     "maximum_response_bytes": 65536,
     "allow_redirects": false,
-    "verify_certificate": true
+    "verify_certificate": true,
+    "development_mode": false
   },
 
   "logging": {

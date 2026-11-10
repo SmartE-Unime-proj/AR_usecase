@@ -1,0 +1,250 @@
+# Machine-readable form of docs/api.md. docs/api.md is normative for rules
+# that JSON Schema cannot express (identity echo, field-level invalidation,
+# unknown severities, code-point lengths, client behaviour).
+openapi: 3.1.0
+info:
+  title: BeastTagXR Device Service
+  version: "1"
+  description: >
+    Marker resolution, device lookup and action invocation for the BeastTagXR
+    HUD client. All responses are UTF-8 JSON of at most 64 KiB. Redirects are
+    never followed by the client.
+servers:
+  - url: https://devices.example.invalid
+    description: Base URL from network.base_url (may include a path prefix)
+security:
+  - bearer: []
+
+paths:
+  /sites/{site_id}/markers/{family}/{tag_id}:
+    get:
+      operationId: resolveMarker
+      summary: Resolve a scoped marker identity to a device
+      parameters:
+        - $ref: "#/components/parameters/SiteId"
+        - $ref: "#/components/parameters/Family"
+        - $ref: "#/components/parameters/TagId"
+      responses:
+        "200":
+          description: Marker binding
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MarkerBinding" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+
+  /devices/{device_id}:
+    get:
+      operationId: getDevice
+      summary: Bounded typed device representation
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+      responses:
+        "200":
+          description: Device
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+
+  /action-invocations:
+    post:
+      operationId: invokeAction
+      summary: Invoke a parameterless action (idempotent by client_request_id)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActionInvocationRequest" }
+      responses:
+        "200":
+          description: Action accepted or completed (or the recorded result of a repeated request)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionInvocationResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    SiteId:
+      name: site_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ScopeToken" }
+    Family:
+      name: family
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ScopeToken" }
+    TagId:
+      name: tag_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/TagId" }
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ScopeToken" }
+
+  responses:
+    Error:
+      description: Structured error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    ScopeToken:
+      type: string
+      pattern: "^[A-Za-z0-9._-]{1,64}$"
+    TagId:
+      type: integer
+      minimum: 0
+      maximum: 2147483647
+    Code:
+      type: string
+      pattern: "^[a-z][a-z0-9_.-]{0,63}$"
+    SchemaVersion:
+      type: integer
+      const: 1
+
+    MarkerBinding:
+      type: object
+      required: [schema_version, site_id, family, tag_id, device_id, binding_version]
+      properties:
+        schema_version: { $ref: "#/components/schemas/SchemaVersion" }
+        site_id: { $ref: "#/components/schemas/ScopeToken" }
+        family: { $ref: "#/components/schemas/ScopeToken" }
+        tag_id: { $ref: "#/components/schemas/TagId" }
+        device_id: { $ref: "#/components/schemas/ScopeToken" }
+        binding_version: { type: integer, minimum: 0 }
+
+    Device:
+      type: object
+      required: [schema_version, device_id, version, status]
+      properties:
+        schema_version: { $ref: "#/components/schemas/SchemaVersion" }
+        device_id: { $ref: "#/components/schemas/ScopeToken" }
+        version: { type: integer, minimum: 0 }
+        name: { type: [string, "null"], minLength: 1, maxLength: 80 }
+        status: { $ref: "#/components/schemas/DeviceStatus" }
+        fields:
+          type: [array, "null"]
+          maxItems: 16
+          items: { $ref: "#/components/schemas/DeviceField" }
+        updated_at: { type: [string, "null"], format: date-time }
+        actions:
+          type: [array, "null"]
+          maxItems: 4
+          items: { $ref: "#/components/schemas/DeviceAction" }
+
+    DeviceStatus:
+      type: object
+      required: [code, severity, label]
+      properties:
+        code: { $ref: "#/components/schemas/Code" }
+        severity:
+          description: Values other than these are treated as unknown.
+          type: string
+          examples: [normal, info, warning, critical, unknown]
+        label: { type: string, minLength: 1, maxLength: 40 }
+
+    DeviceField:
+      description: >
+        A value that does not match `type`, lies outside [minimum, maximum],
+        or whose display text exceeds 40 characters makes only this field
+        invalid (docs/api.md 5.3).
+      type: object
+      required: [id, label, type, value]
+      properties:
+        id: { $ref: "#/components/schemas/Code" }
+        label: { type: string, minLength: 1, maxLength: 40 }
+        type: { type: string, enum: [boolean, integer, float, string] }
+        value: { type: [boolean, integer, number, string] }
+        formatted: { type: [string, "null"], maxLength: 40 }
+        minimum: { type: [number, "null"] }
+        maximum: { type: [number, "null"] }
+
+    DeviceAction:
+      type: object
+      required: [action_instance_id, action_id, label, kind, enabled, expected_device_version]
+      properties:
+        action_instance_id: { $ref: "#/components/schemas/ScopeToken" }
+        action_id: { $ref: "#/components/schemas/Code" }
+        label: { type: string, minLength: 1, maxLength: 48 }
+        kind: { type: string, enum: [acknowledge, command] }
+        enabled: { type: boolean }
+        disabled_reason: { type: [string, "null"], maxLength: 80 }
+        expected_device_version: { type: integer, minimum: 0 }
+
+    MarkerRef:
+      type: object
+      required: [site_id, family, tag_id]
+      properties:
+        site_id: { $ref: "#/components/schemas/ScopeToken" }
+        family: { $ref: "#/components/schemas/ScopeToken" }
+        tag_id: { $ref: "#/components/schemas/TagId" }
+
+    ActionInvocationRequest:
+      type: object
+      required: [action_instance_id, device_id, expected_device_version, client_request_id, marker]
+      additionalProperties: false
+      properties:
+        action_instance_id: { $ref: "#/components/schemas/ScopeToken" }
+        device_id: { $ref: "#/components/schemas/ScopeToken" }
+        expected_device_version: { type: integer, minimum: 0 }
+        client_request_id: { type: string, format: uuid }
+        marker: { $ref: "#/components/schemas/MarkerRef" }
+
+    ActionInvocationResult:
+      type: object
+      required: [client_request_id, device_id, action_id, result, device_version, state]
+      properties:
+        client_request_id: { type: string, format: uuid }
+        device_id: { $ref: "#/components/schemas/ScopeToken" }
+        device_name: { type: [string, "null"], maxLength: 80 }
+        action_id: { $ref: "#/components/schemas/Code" }
+        result: { type: string, enum: [accepted, completed] }
+        device_version: { type: integer, minimum: 0 }
+        state:
+          type: object
+          required: [status_code, status_label]
+          properties:
+            status_code: { $ref: "#/components/schemas/Code" }
+            status_label: { type: string, minLength: 1, maxLength: 40 }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
+            message: { type: string }
+            retryable: { type: boolean, default: false }
+            correlation_id: { type: [string, "null"], maxLength: 64 }
