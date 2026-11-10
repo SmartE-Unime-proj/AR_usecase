@@ -3,3 +3,4 @@
 !/subprojects/*.wrap
 /compile_commands.json
 /.cache/
+/tmp/
