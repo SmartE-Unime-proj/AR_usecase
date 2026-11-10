@@ -1,40 +1,39 @@
 #include "network/http_client.hpp"
 
+#include <cpr/cpr.h>
 #include <curl/curl.h>
-
-#include <mutex>
 
 namespace btxr {
 namespace {
 
-std::once_flag g_curl_init;
-
-TransportErrorKind classify(CURLcode code, bool too_large) {
+TransportErrorKind classify(cpr::ErrorCode code, bool too_large) {
+    using E = cpr::ErrorCode;
     switch (code) {
-    case CURLE_OPERATION_TIMEDOUT:
+    case E::OPERATION_TIMEDOUT:
         return TransportErrorKind::Timeout;
-    case CURLE_COULDNT_RESOLVE_HOST:
-    case CURLE_COULDNT_RESOLVE_PROXY:
-    case CURLE_COULDNT_CONNECT:
-    case CURLE_SEND_ERROR:
-    case CURLE_RECV_ERROR:
-    case CURLE_GOT_NOTHING:
+    case E::COULDNT_RESOLVE_HOST:
+    case E::COULDNT_RESOLVE_PROXY:
+    case E::COULDNT_CONNECT:
+    case E::SEND_ERROR:
+    case E::RECV_ERROR:
+    case E::GOT_NOTHING:
         return TransportErrorKind::Connection;
-    case CURLE_PEER_FAILED_VERIFICATION:
-    case CURLE_SSL_CONNECT_ERROR:
-    case CURLE_SSL_CERTPROBLEM:
-    case CURLE_SSL_CIPHER:
-    case CURLE_SSL_CACERT_BADFILE:
-    case CURLE_SSL_ISSUER_ERROR:
-    case CURLE_SSL_PINNEDPUBKEYNOTMATCH:
-    case CURLE_SSL_INVALIDCERTSTATUS:
+    case E::PEER_FAILED_VERIFICATION:
+    case E::SSL_CONNECT_ERROR:
+    case E::SSL_CERTPROBLEM:
+    case E::SSL_CIPHER:
+    case E::SSL_CACERT_BADFILE:
+    case E::SSL_ISSUER_ERROR:
+    case E::SSL_PINNEDPUBKEYNOTMATCH:
+    case E::SSL_INVALIDCERTSTATUS:
         return TransportErrorKind::Tls;
-    case CURLE_FILESIZE_EXCEEDED:
+    case E::FILESIZE_EXCEEDED:
+    case E::TOO_LARGE:
         return TransportErrorKind::ResponseTooLarge;
-    case CURLE_WRITE_ERROR:
-        return too_large ? TransportErrorKind::ResponseTooLarge : TransportErrorKind::Other;
-    case CURLE_ABORTED_BY_CALLBACK:
-        return TransportErrorKind::Cancelled;
+    case E::WRITE_ERROR:
+    case E::ABORTED_BY_CALLBACK:
+        // The write callback aborts this way when the body is too large.
+        return too_large ? TransportErrorKind::ResponseTooLarge : TransportErrorKind::Cancelled;
     default:
         return TransportErrorKind::Other;
     }
@@ -44,82 +43,50 @@ TransportErrorKind classify(CURLcode code, bool too_large) {
 
 struct HttpClient::Impl {
     HttpClientConfig config;
-    CURL* curl = nullptr;
-    curl_slist* headers = nullptr;
+    cpr::Session session;
     std::string body;
     bool too_large = false;
     const std::atomic<bool>* cancel = nullptr;
-    char error[CURL_ERROR_SIZE] = {};
-
-    ~Impl() {
-        curl_slist_free_all(headers);
-        if (curl) {
-            curl_easy_cleanup(curl);
-        }
-    }
-
-    static std::size_t on_write(char* data, std::size_t size, std::size_t count, void* user) {
-        auto* self = static_cast<Impl*>(user);
-        const std::size_t n = size * count;
-        if (self->body.size() + n > self->config.max_response_bytes) {
-            self->too_large = true;
-            return 0; // Aborts the transfer with CURLE_WRITE_ERROR.
-        }
-        self->body.append(data, n);
-        return n;
-    }
-
-    static int on_progress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-        const auto* self = static_cast<Impl*>(user);
-        return self->cancel && self->cancel->load() ? 1 : 0;
-    }
 };
 
 std::expected<std::unique_ptr<HttpClient>, std::string> HttpClient::create(HttpClientConfig config,
                                                                            const std::string& bearer_token) {
-    std::call_once(g_curl_init, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     auto impl = std::make_unique<Impl>();
     impl->config = std::move(config);
-    impl->curl = curl_easy_init();
-    if (!impl->curl) {
-        return std::unexpected(std::string("libcurl initialization failed"));
-    }
-
-    // The token lives only in this header list; it is never logged and,
-    // because redirects are refused, never sent to another URL.
-    const std::string authorization = "Authorization: Bearer " + bearer_token;
-    for (const std::string& h : {authorization, std::string("Accept: application/json")}) {
-        curl_slist* next = curl_slist_append(impl->headers, h.c_str());
-        if (!next) {
-            return std::unexpected(std::string("libcurl header allocation failed"));
-        }
-        impl->headers = next;
-    }
-
-    CURL* c = impl->curl;
     const HttpClientConfig& cfg = impl->config;
-    const long verify = cfg.verify_certificate ? 1L : 0L;
+    cpr::Session& s = impl->session;
+    Impl* self = impl.get(); // Stable: Impl is heap-allocated and never moved.
+
+    // The token lives only in the session's headers; it is never logged and,
+    // because redirects are refused, never sent to another URL.
+    s.SetHeader(cpr::Header{{"Authorization", "Bearer " + bearer_token}, {"Accept", "application/json"}});
+    s.SetUserAgent(cpr::UserAgent{cfg.user_agent});
+    s.SetTimeout(cpr::Timeout{std::chrono::milliseconds(cfg.timeout_ms)});
+    s.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::milliseconds(cfg.timeout_ms)});
+    s.SetRedirect(cpr::Redirect{0L, false, false, cpr::PostRedirectFlags::NONE});
+    s.SetSslOptions(cpr::Ssl(cpr::ssl::TLSv1_2{}, cpr::ssl::VerifyHost{cfg.verify_certificate},
+                             cpr::ssl::VerifyPeer{cfg.verify_certificate}));
+    s.SetWriteCallback(cpr::WriteCallback{[self](std::string_view data, intptr_t) {
+        if (self->body.size() + data.size() > self->config.max_response_bytes) {
+            self->too_large = true;
+            return false; // Aborts the transfer.
+        }
+        self->body.append(data);
+        return true;
+    }});
+    s.SetProgressCallback(cpr::ProgressCallback{
+        [self](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, intptr_t) {
+            return !(self->cancel && self->cancel->load());
+        }});
+
+    // Hardening that cpr does not expose: pin the scheme, bound the size, and
+    // never route loopback traffic (possibly plain HTTP) through a proxy.
+    CURL* c = s.GetCurlHolder()->handle;
     bool ok = curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, cfg.endpoint.scheme.c_str()) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, verify) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, verify * 2) == CURLE_OK;
-    ok =
-        ok && curl_easy_setopt(c, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2)) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, static_cast<long>(cfg.timeout_ms)) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(cfg.timeout_ms)) == CURLE_OK;
     ok = ok && curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_HTTPHEADER, impl->headers) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_USERAGENT, cfg.user_agent.c_str()) == CURLE_OK;
     ok = ok && curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE,
                                 static_cast<curl_off_t>(cfg.max_response_bytes)) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &Impl::on_write) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_WRITEDATA, impl.get()) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &Impl::on_progress) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_XFERINFODATA, impl.get()) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L) == CURLE_OK;
-    ok = ok && curl_easy_setopt(c, CURLOPT_ERRORBUFFER, impl->error) == CURLE_OK;
     if (cfg.endpoint.loopback) {
-        // Never route loopback traffic, possibly plain HTTP, through a proxy.
         ok = ok && curl_easy_setopt(c, CURLOPT_NOPROXY, "*") == CURLE_OK;
     }
     if (!ok) {
@@ -136,20 +103,13 @@ HttpOutcome HttpClient::get(std::string_view path, const std::atomic<bool>& canc
     m.body.clear();
     m.too_large = false;
     m.cancel = &cancel;
-    m.error[0] = '\0';
-    const std::string url = m.config.endpoint.url(path);
-    curl_easy_setopt(m.curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(m.curl, CURLOPT_HTTPGET, 1L);
-
-    const CURLcode code = curl_easy_perform(m.curl);
+    m.session.SetUrl(cpr::Url{m.config.endpoint.url(path)});
+    const cpr::Response r = m.session.Get();
     m.cancel = nullptr;
-    if (code != CURLE_OK) {
-        std::string detail = m.error[0] ? m.error : curl_easy_strerror(code);
-        return std::unexpected(TransportError{classify(code, m.too_large), std::move(detail)});
+    if (r.error.code != cpr::ErrorCode::OK) {
+        return std::unexpected(TransportError{classify(r.error.code, m.too_large), r.error.message});
     }
-    long status = 0;
-    curl_easy_getinfo(m.curl, CURLINFO_RESPONSE_CODE, &status);
-    return HttpResponse{status, std::move(m.body)};
+    return HttpResponse{r.status_code, std::move(m.body)};
 }
 
 } // namespace btxr

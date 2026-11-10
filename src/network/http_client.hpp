@@ -1,6 +1,6 @@
 #pragma once
 
-// Blocking HTTPS client adapter over libcurl (spec 11.1, 12.4, 15.2). It
+// Blocking HTTPS client adapter over cpr (spec 11.1, 12.4, 15.2, 17.3). It
 // never follows redirects, pins the scheme of the base URL, bounds the
 // response size, and keeps the bearer token out of every log path.
 

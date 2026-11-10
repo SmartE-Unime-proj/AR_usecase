@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     claims (subject, issuer, audience, expiry) are logged for diagnostics; the
     token itself never is. Without a token the HUD runs unauthenticated, and a
     `401` hides all device data and asks for a restart.
-  - Marker resolution and device lookup over HTTPS (libcurl) on a network
+  - Marker resolution and device lookup over HTTPS (cpr, built from the
+    pinned `subprojects/cpr.wrap` 1.14.2 when not installed) on a network
     worker thread with a bounded queue, a 3 s timeout, a 64 KiB response limit
     and no redirects.
   - Typed schema validation: whole-response rejection for structural

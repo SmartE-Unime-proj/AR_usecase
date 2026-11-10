@@ -51,10 +51,15 @@ owner's confirmation).
 ### D-012 — OpenGL 3.3 core loaded through libepoxy (2026-11-10, Accepted)
 *Decision:* The renderer uses a 3.3 core context and two tiny shaders (vertex-colored triangles; textured quads for text and preview). Function loading uses libepoxy, which was already installed and works with both EGL (Wayland) and GLX. 4× MSAA is requested, with a fallback to none.
 
-### D-013 — libcurl instead of cpr for HTTPS (2026-11-10, Proposed)
+### D-013 — libcurl instead of cpr for HTTPS (2026-11-10, Superseded by D-014)
 *Context:* Spec 17.3 lists cpr, but cpr is not packaged in `::gentoo` or `::guru`, and D-005 forbids unpackaged dependencies without the owner's consent. libcurl (which cpr wraps) is installed system-wide.
 *Decision:* `src/network/http_client.cpp` uses libcurl (>= 7.85, for `CURLOPT_PROTOCOLS_STR`) directly behind the `HttpClient` pimpl. libcurl is required only for the application target, so `-Dhud=disabled` builds still need nothing beyond the core dependencies.
 *Consequences:* Spec 15.2 still holds: no curl types leave the adapter. Switching to cpr later touches only `http_client.cpp` and `meson.build`. Awaiting the owner's confirmation.
+
+### D-014 — cpr through a pinned CMake subproject (2026-11-10, Accepted)
+*Context:* The owner chose cpr, as in spec 17.3, over D-013. cpr is still not packaged in `::gentoo` or `::guru`, so the owner's choice also approves a wrap under D-005.
+*Decision:* `meson.build` uses an installed cpr if Meson finds one (pkg-config or CMake). Otherwise it builds `subprojects/cpr.wrap` (1.14.2, SHA-256 pinned) as a static library through `cmake.subproject`, with `CPR_USE_SYSTEM_CURL=ON` (no bundled curl download), `CPR_CURL_NOSIGNAL=ON`, tests off and warnings silenced. `HttpClient` uses a `cpr::Session` for headers, timeouts, redirects (off), TLS options (TLS 1.2 or newer, peer and host verification), a size-limited write callback and a cancellation progress callback. Hardening that cpr does not expose (`CURLOPT_PROTOCOLS_STR`, `CURLOPT_MAXFILESIZE_LARGE`, `CURLOPT_NOPROXY` for loopback, `CURLOPT_NOSIGNAL`) is set on the session's curl handle, so the app also links libcurl directly (>= 7.85).
+*Consequences:* The first `meson setup` downloads the cpr tarball, as for AprilTag. No cpr or curl types leave `http_client.cpp`. Behaviour is identical to D-013; the same mock, TLS, redirect and size-limit checks were repeated against the cpr build.
 
 ## Architecture
 
@@ -77,7 +82,7 @@ owner's confirmation).
 
 ### D-025 — One network worker thread with a bounded queue (2026-11-10, Accepted)
 *Context:* Spec 15.3–15.4 require asynchronous HTTP with a bounded queue and immutable results.
-*Decision:* `NetworkWorker` owns one thread and one reused curl handle. It takes `ApiRequest`s from a FIFO of at most 16 entries, performs them one at a time, classifies and parses the response on the worker thread (`interpret_response`), and publishes `ApiResult` values tagged with the request id. The main loop collects results once per iteration and does all logging. A full queue is reported back as a transient `QueueFull` failure. On shutdown, a progress callback aborts the transfer in flight.
+*Decision:* `NetworkWorker` owns one thread and one reused HTTP session (`cpr::Session`). It takes `ApiRequest`s from a FIFO of at most 16 entries, performs them one at a time, classifies and parses the response on the worker thread (`interpret_response`), and publishes `ApiResult` values tagged with the request id. The main loop collects results once per iteration and does all logging. A full queue is reported back as a transient `QueueFull` failure. On shutdown, a progress callback aborts the transfer in flight.
 *Consequences:* No shared mutable domain state between threads. Requests are serialized, so a dead service delays later lookups by up to the timeout each; this is acceptable for at most five markers.
 
 ### D-026 — Device cache and request policy in the core (2026-11-10, Accepted)
@@ -151,7 +156,7 @@ owner's confirmation).
 ### D-064 — HUD text repertoire (2026-11-10, Accepted)
 *Decision:* Text is sanitized to printable ASCII plus U+00A0–U+017F. Invalid UTF-8, control characters and other code points become `?`. Text is truncated with `...` (at 200 code points in the renderer).
 
-### D-065 — Phase 2 marks and panel (2026-11-10, Proposed)
+### D-065 — Phase 2 marks and panel (2026-11-10, Accepted)
 *Context:* Spec 5.8 names the states but leaves their exact rendering open.
 *Decision:* A live mark uses its severity color. A loading mark is neutral gray and pulses between 35 % and 100 % opacity every 1.2 s. An unavailable mark is neutral gray with an amber `!` in its center. Lost marks keep the phase 1 dashed ring and `LOST` label. A panel opens only for live or unavailable markers. A loading marker keeps `panel_open` set, so its panel appears as soon as data arrives, without another dwell. Without a token, or after a `401`, no panel opens, and a persistent indicator at the top right of the safe area explains what to do. The live panel shows the name (or `Tag N`), the scoped identity plus the device id, the status label in the severity color (`LOST  -  label` when lost), the fields (invalid ones as an amber `Invalid`), and a footer with the update time and `Refreshing...`. The unavailable panel shows `Unavailable` and the reason. The panel widens to fit its text, up to 90 % of the display, and puts a field's value on its own line if the row still does not fit.
 *Consequences:* Phase 1 diagnostic rows (center distance, margin, camera position) are gone from the panel; calibration mode still shows them.
@@ -175,7 +180,7 @@ owner's confirmation).
 
 ## Network and device service
 
-### D-090 — API contract details (2026-11-10, Proposed)
+### D-090 — API contract details (2026-11-10, Accepted)
 *Context:* Spec 3.1 asks for a formal REST API specification. Spec 11 gives examples but leaves required fields, identifier formats and rejection granularity open.
 *Decision:* `docs/api.md` is the contract and `docs/openapi.yaml` its machine-readable form. The main choices are:
 - `device_id` and `action_instance_id` are restricted to `[A-Za-z0-9._-]{1,64}`, so they can be put into URL paths without escaping.
@@ -189,9 +194,9 @@ owner's confirmation).
 - Structural violations (required properties, list limits, label lengths, duplicate ids) reject the whole response. Value problems (type mismatch, out of bounds, an over-long display text, an unknown field type) invalidate only that field.
 - `error.message` is truncated to 256 characters instead of being rejected.
 - Phase 2 parses and validates actions but does not display them.
-*Consequences:* A service author can implement against `docs/api.md` alone. Changing any of these choices needs a new `schema_version` (docs/api.md 8). Awaiting the owner's confirmation.
+*Consequences:* A service author can implement against `docs/api.md` alone. Changing any of these choices needs a new `schema_version` (docs/api.md 8). Confirmed by the owner.
 
-### D-091 — Failure handling and retries (2026-11-10, Proposed)
+### D-091 — Failure handling and retries (2026-11-10, Accepted)
 *Context:* Spec 5.8 and 13 rule out an automatic refresh cadence but say nothing about retrying failures.
 *Decision:*
 - A `401` is global: all cached data is dropped, requests stop, and the HUD asks for a restart.
@@ -202,7 +207,7 @@ owner's confirmation).
 *Consequences:* The HUD recovers by itself if the service starts after the client, without polling healthy devices.
 
 ### D-092 — HTTPS policy enforcement (2026-11-10, Accepted)
-*Decision:* `check_transport_policy()` (core) parses `network.base_url` (`scheme://host[:port][/path]`, without user information, query or fragment) and accepts `http` or `verify_certificate: false` only with `development_mode` and a loopback host (`localhost`, a `127.0.0.0/8` dotted quad, or `[::1]`). The curl adapter pins the allowed protocol to the base URL's scheme, disables redirects, requires TLS 1.2 or newer, verifies peer and hostname unless allowed otherwise, aborts bodies above the size limit, and bypasses proxies for loopback hosts so a development token is never sent to a proxy in plaintext. Any `3xx` response is a failure.
+*Decision:* `check_transport_policy()` (core) parses `network.base_url` (`scheme://host[:port][/path]`, without user information, query or fragment) and accepts `http` or `verify_certificate: false` only with `development_mode` and a loopback host (`localhost`, a `127.0.0.0/8` dotted quad, or `[::1]`). The HTTP adapter (D-014) pins the allowed protocol to the base URL's scheme, disables redirects, requires TLS 1.2 or newer, verifies peer and hostname unless allowed otherwise, aborts bodies above the size limit, and bypasses proxies for loopback hosts so a development token is never sent to a proxy in plaintext. Any `3xx` response is a failure.
 
 ### D-093 — Cache bounds (2026-11-10, Accepted)
 *Decision:* The binding and device caches each hold at most 64 entries. When an insertion exceeds that, the least recently used entry without a pending request is evicted. An evicted marker is simply looked up again if it is confirmed later.

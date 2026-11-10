@@ -34,10 +34,11 @@ HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
 
 - Gentoo Linux, Wayland/River, Meson 1.12, Clang 22 (preferred; GCC 16 must
   also build), C++23 (`std::expected`, ranges, `<=>`).
-- System dependencies: SDL3, SDL3_ttf, libepoxy, libcurl (>= 7.85, instead of
-  the spec's cpr, which is not packaged; D-013), nlohmann_json, doctest, V4L2
-  headers. AprilTag comes from `pkg-config` or the pinned CMake subproject
-  `subprojects/apriltag.wrap` (v3.4.5).
+- System dependencies: SDL3, SDL3_ttf, libepoxy, libcurl (>= 7.85),
+  nlohmann_json, doctest, V4L2 headers. AprilTag comes from `pkg-config` or
+  the pinned CMake subproject `subprojects/apriltag.wrap` (v3.4.5). cpr
+  likewise comes from an installed copy or the pinned CMake subproject
+  `subprojects/cpr.wrap` (1.14.2, built against the system libcurl; D-014).
 - Dev cameras on the reference laptop: `/dev/video0` is a YUYV webcam
   (640x480 and 640x360 only). `/dev/video2` is a GREY IR camera and is
   rejected (no YUV422). The VITURE camera path differs; use
@@ -70,7 +71,7 @@ clang-tidy must report no new warnings.
   `btxr_core` (see `core_sources` in `meson.build`). It is pure, never does
   I/O, and takes the current time as a `TimePoint now` parameter. It never
   calls `Clock::now()` itself. Adapters (V4L2, AprilTag, SDL, OpenGL,
-  SDL_ttf, libcurl, future HID) stay thin and translate to project types at the
+  SDL_ttf, cpr, future HID) stay thin and translate to project types at the
   boundary.
 - **No third-party types in public headers** (D-020, spec 15.2). Use pimpl
   or opaque fields. nlohmann/json is used only in `src/config/config.cpp`
@@ -142,6 +143,10 @@ clang-tidy must report no new warnings.
   `#include <apriltag.h>`.
 - AprilTag's CMake build enables `-Werror`; the subproject options disable
   it. Do not re-enable it.
+- cpr must be configured with `CPR_USE_SYSTEM_CURL=ON`; otherwise its CMake
+  build downloads and builds its own curl. `http_client.cpp` also sets a few
+  options directly on cpr's curl handle (protocol pinning, size limit,
+  `NOPROXY`) that cpr does not expose.
 - In `.bb` scripts, `babashka.fs/glob` does not match a plain
   `"apriltag-*"` pattern as expected; use `fs/list-dir`. Pass
   `:coerce :string` for CLI options that may look numeric.

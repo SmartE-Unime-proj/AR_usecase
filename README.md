@@ -31,6 +31,11 @@ installed copy, that copy is used. Otherwise Meson downloads the pinned
 upstream release (v3.4.5, see `subprojects/apriltag.wrap`) and builds it as a
 static library through its CMake integration.
 
+cpr, the HTTP client, is not packaged in Gentoo either and is handled the same
+way: an installed copy is used if Meson finds one; otherwise the pinned release
+(1.14.2, see `subprojects/cpr.wrap`) is built against the system libcurl
+(`net-misc/curl` with TLS support).
+
 ## Build
 
 ```sh
@@ -108,10 +113,10 @@ src/input        input action model, keyboard adapter (HID adapter later)
 src/model        scoped marker identity, observations, shared types
 src/config       JSON parsing, validation, defaults
 src/diagnostics  JSON Lines logging
-src/network      API schema, HTTPS policy, device cache (core); libcurl client, worker (shell)
+src/network      API schema, HTTPS policy, device cache (core); cpr client, worker (shell)
 tests/unit       doctest unit tests for the core logic
 scripts          make-tag-sheet.bb (printable AprilTag PDF), mock-service.bb (mock REST API)
 ```
 
 Only the core logic (`btxr_core`) is linked into the unit tests. SDL, V4L2,
-AprilTag, libcurl and nlohmann/json are each kept behind an adapter or parser.
+AprilTag, cpr/libcurl and nlohmann/json are each kept behind an adapter or parser.

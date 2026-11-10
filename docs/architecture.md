@@ -18,7 +18,7 @@ worker thread performs HTTP requests only:
   into the static library `btxr_core` and is the only code linked into the
   unit tests.
 - **Shell.** Thin adapters that own the external world: the V4L2 device,
-  the AprilTag library, SDL3 windowing and input, OpenGL, SDL_ttf, libcurl
+  the AprilTag library, SDL3 windowing and input, OpenGL, SDL_ttf, cpr
   and its worker thread, and stderr/stdout. They convert foreign data into core types at the boundary.
 
 ```text
@@ -38,7 +38,7 @@ worker thread performs HTTP requests only:
                                                ▼                                  │     │  │
  display ◄── HudWindow ◄── Renderer (OpenGL, TextRenderer) ◄──────────────────────┘     │  │
                                                                                         │  ▼
- device service ◄─HTTPS─ HttpClient (libcurl) ◄── NetworkWorker thread, queue ≤ 16 ─────┘
+ device service ◄─HTTPS─ HttpClient (cpr)    ◄── NetworkWorker thread, queue ≤ 16 ─────┘
  stderr  ◄── log:: JSON Lines (diagnostics, called from both sides)
  stdout  ◄── calibration fragment
 ```
@@ -58,12 +58,12 @@ Every decision it delegates goes to the core.
 | `src/input/` | `InputAction`/`CalibrationAction`/`InputEvent`, `InputAdapter` interface, `KeyboardAdapter` with pure `translate_key()` | std only |
 | `src/capture/` | `GrayFrame`, `V4l2Camera` | Linux V4L2 headers, kept inside `v4l2_camera.cpp` |
 | `src/model/device.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data | std only |
-| `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; libcurl inside `http_client.cpp` |
+| `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
 | `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service) | babashka, rsvg-convert |
 
-**Boundary rule.** No public header exposes SDL, V4L2, AprilTag, curl or
+**Boundary rule.** No public header exposes SDL, V4L2, AprilTag, cpr, curl or
 nlohmann types. Shell classes use a private `Impl` (pimpl) or opaque fields, so their
 headers include only std and project headers. This keeps `application.cpp`
 and all tests free of third-party headers.
@@ -215,7 +215,7 @@ and the readout, but no panel.
   values from a queue of at most 16 entries, runs one blocking request at a
   time, and pushes immutable `ApiResult` values that the main loop collects
   once per iteration. Only these two queues are shared, both behind one mutex.
-  On shutdown, a curl progress callback aborts the request in flight.
+  On shutdown, a cpr progress callback aborts the request in flight.
 - Memory is bounded. The loop keeps one `GrayFrame`, at most 32 history bits
   per track, at most 3 notifications and at most 512 cached text textures
   (unused textures are evicted after 120 frames).
