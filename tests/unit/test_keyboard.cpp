@@ -40,6 +40,9 @@ TEST_CASE("calibration bindings") {
     CHECK(is(t(Key::Down), CalibrationAction::OffsetDown));
     CHECK(is(t(Key::Left, true), CalibrationAction::DecreaseScale));
     CHECK(is(t(Key::Right, true), CalibrationAction::IncreaseScale));
+    CHECK(is(t(Key::Up, true), CalibrationAction::IncreaseHeight));
+    CHECK(is(t(Key::Down, true), CalibrationAction::DecreaseHeight));
+    CHECK(is(t(Key::Tab), CalibrationAction::SwitchTarget));
     CHECK(is(t(Key::F), CalibrationAction::ToggleFlipX));
     CHECK(is(t(Key::R), CalibrationAction::Reset));
     CHECK(is(t(Key::Enter), CalibrationAction::Accept));
@@ -50,6 +53,7 @@ TEST_CASE("calibration bindings") {
 TEST_CASE("auto-repeat only drives continuous calibration adjustments") {
     CHECK_FALSE(translate_key({Key::Enter, false, true}, InputMode::Hud));
     CHECK_FALSE(translate_key({Key::F, false, true}, InputMode::Calibration));
+    CHECK_FALSE(translate_key({Key::Tab, false, true}, InputMode::Calibration));
     CHECK(is(translate_key({Key::Left, false, true}, InputMode::Calibration), CalibrationAction::OffsetLeft));
 }
 

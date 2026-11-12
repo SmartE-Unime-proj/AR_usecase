@@ -33,6 +33,7 @@ worker thread performs HTTP requests only:
                                             (coordinator,  ──► SelectionController
                                              main loop)    ──► CalibrationSession
                                                │  ▲        ──► DeviceDirectory ─ApiRequest─┐
+                                               │  │        ──► HealthMonitor ───ApiRequest─┤
                                                │  └─ApiResult───────────────────────────┐  │
                                                │           ──► build_scene() ─► Scene   │  │
                                                ▼                                  │     │  │
@@ -58,7 +59,7 @@ Every decision it delegates goes to the core.
 | `src/input/` | `InputAction`/`CalibrationAction`/`InputEvent`, `InputAdapter` interface, `KeyboardAdapter` with pure `translate_key()` | std only |
 | `src/capture/` | `GrayFrame`, `V4l2Camera` | Linux V4L2 headers, kept inside `v4l2_camera.cpp` |
 | `src/model/device.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data | std only |
-| `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
+| `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
 | `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service) | babashka, rsvg-convert |
@@ -108,12 +109,16 @@ vsync is unavailable):
 7. **Devices.** Results from the network worker are applied to the
    `DeviceDirectory` and logged. Every confirmed marker is passed to
    `DeviceDirectory::want()`, and the requests it queues are submitted to the
-   worker.
+   worker, together with a health probe when `HealthMonitor::due()` returns
+   one. Health results go to the `HealthMonitor`; a probe's `401` also goes
+   to the `DeviceDirectory`, which owns the authentication state.
 8. **Scene.** `build_scene()` turns tracker, selection, device views, auth
-   state, mapping, mode and notifications into a toolkit-free `Scene`.
+   and service state, frame freshness, mapping, mode, calibration target and
+   notifications into a toolkit-free `Scene`, including the status dot, the
+   center marker and the safe-area style.
 9. **Render.** `Renderer::render()` draws the `Scene` in the specified order
-   (background/preview → leader line → marks → panel background → panel text
-   → overlays), then `HudWindow::swap()`.
+   (background/preview, safe area, center marker → leader line → marks →
+   panel background → panel text → overlays, including the status dot), then `HudWindow::swap()`.
 
 All core calls receive the single `now` sampled at the top of the iteration.
 `Refresh` (step 2) calls `DeviceDirectory::refresh()` for the selected marker
@@ -181,13 +186,29 @@ The contract and the client policy are in [the API](api.md) §7.
 every marker is unavailable without any request. Each pending entry stores its
 request id, and a result whose id does not match is ignored.
 
+### 5.3a Service state (`HealthMonitor`)
+
+The contract is in [the API](api.md) §10.
+
+```text
+ auth Missing ──► NoToken      auth Rejected ──► Rejected       (no probes)
+ auth Active:
+   Unknown ─200─► Reachable ─3 intervals without success─► Unknown
+      │              │ ▲
+      └─failure──► Unreachable (any failure except 401 and a full queue)
+```
+
+One probe is in flight at a time; the next is due one interval after the
+answer, and a probe without a result is abandoned after three intervals.
+
 ### 5.4 Application modes
 
 `AppMode::Hud` ⇄ `AppMode::Calibration`. Calibration starts with
 `--calibrate` or `C`. It ends with Enter (apply in memory and print the
 fragment to stdout) or Escape (restore). Tracking and selection keep running
-in calibration mode. The scene shows the preview, the safe area, the rings
-and the readout, but no panel.
+in calibration mode. The scene shows the preview, the safe-area outline, the
+center marker, the rings and the readout, but no panel. `Tab` switches the
+`CalibrationSession` target between the mapping and the HUD safe area.
 
 ## 6. Errors and failure handling
 

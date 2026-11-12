@@ -186,3 +186,98 @@ TEST_CASE("calibration mode shows no panel") {
     f.in.mode = AppMode::Calibration;
     CHECK_FALSE(f.build().panel);
 }
+
+TEST_CASE("the heartbeat dot shows server state by color") {
+    Fixture f;
+    auto color = [&](ServerState s) {
+        f.in.server = s;
+        return required(f.build().heartbeat).color;
+    };
+    const Color unknown = color(ServerState::Unknown);
+    const Color reachable = color(ServerState::Reachable);
+    const Color unreachable = color(ServerState::Unreachable);
+    const Color no_token = color(ServerState::NoToken);
+    const Color rejected = color(ServerState::Rejected);
+    CHECK_FALSE(same_rgb(unknown, reachable));
+    CHECK_FALSE(same_rgb(reachable, unreachable));
+    CHECK(same_rgb(unreachable, no_token));
+    CHECK_FALSE(same_rgb(unreachable, rejected));
+    CHECK_FALSE(same_rgb(unknown, rejected));
+}
+
+TEST_CASE("the heartbeat pulses while frames arrive and holds still when they stop") {
+    Fixture f;
+    f.in.frames_fresh = true;
+    f.in.time_s = 0.0;
+    const double peak = required(f.build().heartbeat).intensity;
+    f.in.time_s = 0.5;
+    const double trough = required(f.build().heartbeat).intensity;
+    CHECK(peak > trough);
+
+    f.in.frames_fresh = false;
+    f.in.time_s = 0.0;
+    const double still_a = required(f.build().heartbeat).intensity;
+    f.in.time_s = 0.5;
+    const double still_b = required(f.build().heartbeat).intensity;
+    CHECK(still_a == still_b);
+    CHECK(still_a < peak);
+}
+
+TEST_CASE("the heartbeat is shown with no markers and in calibration") {
+    Fixture f;
+    f.in.tracks.clear();
+    f.in.selection = {};
+    CHECK(f.build().heartbeat);
+    f.in.mode = AppMode::Calibration;
+    CHECK(f.build().heartbeat);
+}
+
+TEST_CASE("the center marker sits at the mapped frame center") {
+    Fixture f;
+    f.in.mapping.safe_area = {0.1, 0.1, 0.8, 0.8};
+    Vec2 c = required(f.build().center_marker);
+    CHECK(c.x == doctest::Approx(0.5));
+    CHECK(c.y == doctest::Approx(0.5));
+
+    f.in.mapping.offset = {0.1, -0.05};
+    f.in.mapping.scale = 0.8;
+    c = required(f.build().center_marker);
+    CHECK(c.x == doctest::Approx(0.1 + (0.5 * 0.8 + 0.1) * 0.8));
+    CHECK(c.y == doctest::Approx(0.1 + (0.5 * 0.8 - 0.05) * 0.8));
+
+    f.in.mode = AppMode::Calibration;
+    CHECK(f.build().center_marker);
+}
+
+TEST_CASE("the center marker is hidden outside the safe area or when disabled") {
+    Fixture f;
+    f.in.mapping.offset = {0.7, 0.0};
+    CHECK_FALSE(f.build().center_marker);
+    f.in.mapping.offset = {0.0, 0.0};
+    f.in.show_center_marker = false;
+    CHECK_FALSE(f.build().center_marker);
+}
+
+TEST_CASE("safe-area style per mode and configuration") {
+    Fixture f;
+    CHECK(f.build().safe_area_style == SafeAreaStyle::Corners);
+    f.in.show_safe_area = false;
+    CHECK(f.build().safe_area_style == SafeAreaStyle::Hidden);
+    f.in.mode = AppMode::Calibration;
+    CHECK(f.build().safe_area_style == SafeAreaStyle::Outline);
+}
+
+TEST_CASE("calibration overlay names the adjustment target") {
+    Fixture f;
+    f.in.mode = AppMode::Calibration;
+    auto first_line = [&] { return f.build().info_lines.at(0); };
+    CHECK(first_line().find("mapping") != std::string::npos);
+    f.in.calibration_target = CalibrationTarget::SafeArea;
+    CHECK(first_line().find("HUD area") != std::string::npos);
+    const Scene s = f.build();
+    bool shows_area = false;
+    for (const std::string& line : s.info_lines) {
+        shows_area = shows_area || line.find("hud_safe_area") != std::string::npos;
+    }
+    CHECK(shows_area);
+}

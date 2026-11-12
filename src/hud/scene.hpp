@@ -56,11 +56,22 @@ struct ScenePreview {
     bool mirrored = false; // Horizontal flip.
 };
 
+// Liveness and server indicator at the top-left of the safe area (D-066).
+struct SceneHeartbeat {
+    Color color;
+    double intensity = 1.0; // 0..1 opacity factor; pulses while frames arrive.
+};
+
+enum class SafeAreaStyle { Hidden, Corners, Outline };
+
 struct Scene {
     Color background{0.0f, 0.0f, 0.0f, 1.0f};
     Rect safe_area{0.05, 0.05, 0.90, 0.90};
-    bool show_safe_area = false;
+    SafeAreaStyle safe_area_style = SafeAreaStyle::Hidden;
     std::optional<ScenePreview> preview;
+    std::optional<SceneHeartbeat> heartbeat;
+    // The mapped camera-frame center that selection measures from (D-067).
+    std::optional<Vec2> center_marker;
 
     // Leader line runs from the selected mark to the panel when both exist.
     std::optional<Vec2> leader_from;

@@ -430,6 +430,10 @@ std::string device_path(std::string_view device_id) {
     return "/devices/" + std::string(device_id);
 }
 
+std::string health_path() {
+    return "/health";
+}
+
 std::expected<MarkerBinding, std::string> parse_marker_binding(std::string_view body,
                                                                const MarkerId& requested) {
     try {
@@ -458,6 +462,21 @@ std::expected<MarkerBinding, std::string> parse_marker_binding(std::string_view 
 std::expected<Device, std::string> parse_device(std::string_view body, std::string_view requested_device_id) {
     try {
         return parse_device_object(parse_object(body), requested_device_id);
+    } catch (const SchemaError& e) {
+        return std::unexpected(e.message);
+    }
+}
+
+std::expected<ServiceHealth, std::string> parse_service_health(std::string_view body) {
+    try {
+        const json doc = parse_object(body);
+        const Object o(doc, "health");
+        check_schema_version(o);
+        ServiceHealth h{o.string("status")};
+        if (h.status != "ok") {
+            throw SchemaError{"health.status must be \"ok\""};
+        }
+        return h;
     } catch (const SchemaError& e) {
         return std::unexpected(e.message);
     }

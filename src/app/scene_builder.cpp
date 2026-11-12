@@ -16,7 +16,8 @@ std::string format(const char* fmt, auto... args) {
 
 void add_calibration_overlay(const SceneInputs& in, Scene& s) {
     const MappingConfig& m = in.mapping;
-    s.show_safe_area = true;
+    const bool area = in.calibration_target == CalibrationTarget::SafeArea;
+    s.safe_area_style = SafeAreaStyle::Outline;
 
     // Show the detection region through the same mapping as the rings, so a
     // well-calibrated ring sits on the tag in the preview.
@@ -25,9 +26,13 @@ void add_calibration_overlay(const SceneInputs& in, Scene& s) {
     s.preview = ScenePreview{
         Rect{std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x), std::abs(b.y - a.y)}, m.flip_x};
 
-    s.info_lines.push_back("CALIBRATION  -  nominal distance " + format("%.1f m", m.nominal_distance_m));
+    s.info_lines.push_back(std::string("CALIBRATION [") + (area ? "HUD area" : "mapping") +
+                           "]  -  nominal distance " + format("%.1f m", m.nominal_distance_m));
     s.info_lines.push_back(format("scale %.3f   offset (%.3f, %.3f)   flip_x %s", m.scale, m.offset.x,
                                   m.offset.y, m.flip_x ? "on" : "off"));
+    const Rect& sa = m.safe_area;
+    s.info_lines.push_back(
+        format("hud_safe_area [%.3f, %.3f, %.3f, %.3f]", sa.left, sa.top, sa.width, sa.height));
     if (in.tracks.empty()) {
         s.info_lines.emplace_back("No calibration tag detected");
     }
@@ -38,12 +43,48 @@ void add_calibration_overlay(const SceneInputs& in, Scene& s) {
                    t->center_px.x, t->center_px.y, t->center_norm.x, t->center_norm.y, hud.x, hud.y));
     }
     s.info_lines.emplace_back(in.camera_description);
-    s.info_lines.emplace_back("Arrows: offset   Shift+Left/Right: scale   F: flip   R: reset   "
-                              "Enter: accept   Esc: cancel");
+    s.info_lines.emplace_back(area ? "Arrows: move area   Shift+Arrows: resize   R: reset area   "
+                                     "Tab: mapping   Enter: accept   Esc: cancel"
+                                   : "Arrows: offset   Shift+Left/Right: scale   F: flip   R: reset   "
+                                     "Tab: HUD area   Enter: accept   Esc: cancel");
 }
 
 constexpr Color kWarnColor{1.0f, 0.72f, 0.10f, 1.0f};
 constexpr Color kErrorColor{1.0f, 0.35f, 0.30f, 1.0f};
+constexpr Color kOkColor{0.30f, 0.85f, 0.40f, 1.0f};
+constexpr double kStalledIntensity = 0.35;
+
+// Opacity between 35 % and 100 %, once per `period_s`, peaking at t = 0.
+double pulse(double time_s, double period_s) {
+    const double phase = std::fmod(time_s, period_s) / period_s;
+    const double wave = 0.5 + 0.5 * std::cos(2.0 * std::numbers::pi * phase);
+    return 0.35 + 0.65 * wave;
+}
+
+// The pulse shows that frames are being processed; the color shows the
+// service state (D-066).
+SceneHeartbeat heartbeat(const SceneInputs& in) {
+    Color color = severity_color(Severity::Unknown);
+    switch (in.server) {
+    case ServerState::Unknown:
+        break;
+    case ServerState::Reachable:
+        color = kOkColor;
+        break;
+    case ServerState::Unreachable:
+    case ServerState::NoToken:
+        color = kWarnColor;
+        break;
+    case ServerState::Rejected:
+        color = kErrorColor;
+        break;
+    }
+    return {color, in.frames_fresh ? pulse(in.time_s, 1.0) : kStalledIntensity};
+}
+
+bool contains(const Rect& r, Vec2 p) {
+    return p.x >= r.left && p.x <= r.right() && p.y >= r.top && p.y <= r.bottom();
+}
 
 DeviceView view_for(const SceneInputs& in, const MarkerId& id) {
     auto it = in.devices.find(id);
@@ -56,12 +97,8 @@ Color mark_color(const DeviceView& v, double time_s) {
     switch (v.state) {
     case DeviceViewState::Live:
         return severity_color(v.device->status.severity);
-    case DeviceViewState::Loading: {
-        // Pulse between 35 % and 100 % opacity, once per 1.2 s.
-        const double phase = std::fmod(time_s, 1.2) / 1.2;
-        const double wave = 0.5 + 0.5 * std::cos(2.0 * std::numbers::pi * phase);
-        return neutral.with_alpha(static_cast<float>(0.35 + 0.65 * wave));
-    }
+    case DeviceViewState::Loading:
+        return neutral.with_alpha(static_cast<float>(pulse(time_s, 1.2)));
     case DeviceViewState::Unavailable:
         break;
     }
@@ -144,6 +181,14 @@ Scene build_scene(const SceneInputs& in) {
     s.notifications = in.notifications;
     s.connection_status = connection_status(in.auth);
     s.global_status = in.global_status;
+    s.heartbeat = heartbeat(in);
+    s.safe_area_style = in.show_safe_area ? SafeAreaStyle::Corners : SafeAreaStyle::Hidden;
+    if (in.show_center_marker) {
+        const Vec2 center = map_to_hud({0.5, 0.5}, in.mapping);
+        if (contains(in.mapping.safe_area, center)) {
+            s.center_marker = center;
+        }
+    }
 
     const bool calibrating = in.mode == AppMode::Calibration;
     const SelectionState& sel = in.selection;

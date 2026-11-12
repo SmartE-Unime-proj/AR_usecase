@@ -199,19 +199,23 @@ void read_config(const Reader& root, Config& c) {
     }
     if (root.has("hud")) {
         Reader r = root.child("hud");
-        r.check_keys({"ui_scale", "background", "fullscreen", "hide_cursor", "font"});
+        r.check_keys({"ui_scale", "background", "fullscreen", "hide_cursor", "font", "show_center_marker",
+                      "show_safe_area"});
         r.read("ui_scale", c.hud.ui_scale);
         r.read("background", c.hud.background);
         r.read("fullscreen", c.hud.fullscreen);
         r.read("hide_cursor", c.hud.hide_cursor);
         r.read("font", c.hud.font);
+        r.read("show_center_marker", c.hud.show_center_marker);
+        r.read("show_safe_area", c.hud.show_safe_area);
     }
     if (root.has("network")) {
         Reader r = root.child("network");
-        r.check_keys({"base_url", "request_timeout_ms", "maximum_response_bytes", "allow_redirects",
-                      "verify_certificate", "development_mode"});
+        r.check_keys({"base_url", "request_timeout_ms", "health_interval_ms", "maximum_response_bytes",
+                      "allow_redirects", "verify_certificate", "development_mode"});
         r.read("base_url", c.network.base_url);
         r.read("request_timeout_ms", c.network.request_timeout_ms);
+        r.read("health_interval_ms", c.network.health_interval_ms);
         r.read("maximum_response_bytes", c.network.maximum_response_bytes);
         r.read("allow_redirects", c.network.allow_redirects);
         r.read("verify_certificate", c.network.verify_certificate);
@@ -350,6 +354,9 @@ std::expected<void, std::string> validate(const Config& c) {
     if (c.network.request_timeout_ms <= 0 || c.network.request_timeout_ms > 30000) {
         return fail("network.request_timeout_ms must be in 1..30000");
     }
+    if (c.network.health_interval_ms < 1000 || c.network.health_interval_ms > 600000) {
+        return fail("network.health_interval_ms must be in 1000..600000");
+    }
     if (c.network.maximum_response_bytes <= 0 ||
         c.network.maximum_response_bytes > static_cast<int>(kMaxResponseBytes)) {
         return fail("network.maximum_response_bytes must be in 1..65536");
@@ -401,10 +408,13 @@ std::string to_json(const Config& c, int indent) {
            json::array({c.hud.background.r, c.hud.background.g, c.hud.background.b, c.hud.background.a})},
           {"fullscreen", c.hud.fullscreen},
           {"hide_cursor", c.hud.hide_cursor},
-          {"font", c.hud.font}}},
+          {"font", c.hud.font},
+          {"show_center_marker", c.hud.show_center_marker},
+          {"show_safe_area", c.hud.show_safe_area}}},
         {"network",
          {{"base_url", c.network.base_url},
           {"request_timeout_ms", c.network.request_timeout_ms},
+          {"health_interval_ms", c.network.health_interval_ms},
           {"maximum_response_bytes", c.network.maximum_response_bytes},
           {"allow_redirects", c.network.allow_redirects},
           {"verify_certificate", c.network.verify_certificate},

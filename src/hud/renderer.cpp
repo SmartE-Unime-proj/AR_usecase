@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <numbers>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace btxr {
@@ -198,6 +199,10 @@ struct Renderer::Impl {
         arc(c, radius, thickness, 0.0, 2 * std::numbers::pi, color);
     }
 
+    void disc(Vec2 c, double radius, Color color) {
+        arc(c, radius / 2, radius, 0.0, 2 * std::numbers::pi, color);
+    }
+
     void dashed_ring(Vec2 c, double radius, double thickness, Color color) {
         constexpr int dashes = 12;
         const double step = 2 * std::numbers::pi / dashes;
@@ -331,6 +336,45 @@ struct Renderer::Impl {
                       {0.55f, 0.55f, 0.55f, 1.0f}, true, p.mirrored);
     }
 
+    void draw_safe_area(const Scene& s) {
+        const double x = px_x(s.safe_area.left), y = px_y(s.safe_area.top);
+        const double w = s.safe_area.width * width, h = s.safe_area.height * height;
+        const double t = u(2);
+        const Color color = kDim.with_alpha(0.35f);
+        switch (s.safe_area_style) {
+        case SafeAreaStyle::Hidden:
+            return;
+        case SafeAreaStyle::Outline:
+            rect_outline(x, y, w, h, t, color);
+            break;
+        case SafeAreaStyle::Corners: {
+            // L-shaped brackets mark the boundary without boxing in the view.
+            const double arm = std::min({static_cast<double>(u(30)), w / 2, h / 2});
+            for (const auto [cx, cy, sx, sy] :
+                 {std::tuple{x, y, 1.0, 1.0}, std::tuple{x + w, y, -1.0, 1.0},
+                  std::tuple{x, y + h, 1.0, -1.0}, std::tuple{x + w, y + h, -1.0, -1.0}}) {
+                // Each arm extends inward from the corner.
+                rect(sx > 0 ? cx : cx - arm, sy > 0 ? cy : cy - t, arm, t, color);
+                rect(sx > 0 ? cx : cx - t, sy > 0 ? cy : cy - arm, t, arm, color);
+            }
+            break;
+        }
+        }
+        flush();
+    }
+
+    // An open plus: faint enough to ignore, precise enough to aim with.
+    void draw_center_marker(Vec2 position) {
+        const Vec2 c = px(position);
+        const double gap = u(6), arm = u(14), t = u(2);
+        const Color color = kDim.with_alpha(0.35f);
+        rect(c.x - gap - arm, c.y - t / 2, arm, t, color);
+        rect(c.x + gap, c.y - t / 2, arm, t, color);
+        rect(c.x - t / 2, c.y - gap - arm, t, arm, color);
+        rect(c.x - t / 2, c.y + gap, t, arm, color);
+        flush();
+    }
+
     void draw_ring(const SceneRing& r) {
         const Vec2 c = px(r.position);
         const double radius = ring_radius();
@@ -426,7 +470,17 @@ struct Renderer::Impl {
 
     void draw_overlays(const Scene& s) {
         double y = px_y(s.safe_area.top) + u(8);
-        const double x = px_x(s.safe_area.left) + u(8);
+        double x = px_x(s.safe_area.left) + u(8);
+        if (s.heartbeat) {
+            // Vertically centered on the first diagnostics line.
+            const double r = u(7);
+            const double line_h = measure(FontRole::Small, "Ag").y;
+            const Vec2 c{x + r, y + std::max(line_h, 2 * r) / 2};
+            disc(c, r + u(3), kBackdrop);
+            disc(c, r, s.heartbeat->color.with_alpha(static_cast<float>(s.heartbeat->intensity)));
+            flush();
+            x += 2 * r + u(16);
+        }
         for (const std::string& line : s.info_lines) {
             draw_backdropped(FontRole::Small, line, x, y, kWhite, Align::Left);
             y += measure(FontRole::Small, line).y + u(10);
@@ -552,14 +606,14 @@ void Renderer::render(const Scene& s, int width_px, int height_px) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    // 1. Background diagnostics (calibration only).
+    // 1. Background diagnostics (preview in calibration only), the safe-area
+    // boundary, and the center marker.
     if (s.preview) {
         m.draw_preview(*s.preview);
     }
-    if (s.show_safe_area) {
-        m.rect_outline(m.px_x(s.safe_area.left), m.px_y(s.safe_area.top), s.safe_area.width * m.width,
-                       s.safe_area.height * m.height, m.u(2), kDim.with_alpha(0.35f));
-        m.flush();
+    m.draw_safe_area(s);
+    if (s.center_marker) {
+        m.draw_center_marker(*s.center_marker);
     }
 
     std::optional<Impl::PanelLayout> panel;

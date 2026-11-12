@@ -52,11 +52,15 @@ struct HudConfig {
     bool hide_cursor = true;
     // Empty selects the first available font from a built-in search list.
     std::string font;
+    // Orientation aids (D-067, D-068).
+    bool show_center_marker = true;
+    bool show_safe_area = true;
 };
 
 struct NetworkConfig {
     std::string base_url = "https://example.invalid";
     int request_timeout_ms = 3000;
+    int health_interval_ms = 10000; // GET /health probe period (D-094).
     int maximum_response_bytes = 65536;
     bool allow_redirects = false;
     bool verify_certificate = true;

@@ -53,8 +53,11 @@ complete file.
 | `hud.fullscreen` | true | `--windowed` / `--fullscreen` override it |
 | `hud.hide_cursor` | true | |
 | `hud.font` | `""` | Font file path. Empty searches Fira Sans, Source Sans 3, Liberation Sans, DejaVu Sans and Noto Sans |
+| `hud.show_center_marker` | true | Faint crosshair at the mapped camera-frame center, the point selection measures from. Hidden when it falls outside the safe area |
+| `hud.show_safe_area` | true | Corner brackets at the safe-area corners in the normal HUD. Calibration always draws the full outline |
 | `network.base_url` | `https://example.invalid` | Device service base URL, `scheme://host[:port][/path]`. Also `--base-url`. See [the API](api.md) |
 | `network.request_timeout_ms` | 3000 | Total time per request, 1..30000 |
+| `network.health_interval_ms` | 10000 | Period of the `GET /health` probe that colors the status dot, 1000..600000. No probes are sent without a token or after a `401` |
 | `network.maximum_response_bytes` | 65536 | Larger responses are aborted, 1..65536 |
 | `network.allow_redirects` | false | Must be false; redirects are never followed |
 | `network.verify_certificate` | true | `false` is accepted only with `development_mode` and a loopback host |

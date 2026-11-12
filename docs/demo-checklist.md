@@ -49,7 +49,7 @@ Record the date, commit, camera, and display for each run.
 ### Calibration
 
 - [ ] `--calibrate` starts in calibration mode with the dimmed preview and readout
-- [ ] Arrow keys, Shift+Left/Right, `F` and `R` change the mapping immediately
+- [ ] Arrow keys, Shift+Left/Right, `F` and `R` change the mapping immediately (`[mapping]` target)
 - [ ] `Enter` prints a `{"mapping": ...}` fragment to stdout and returns to the HUD
 - [ ] `Escape` restores the previous mapping
 - [ ] `C` re-enters calibration from the HUD
@@ -89,7 +89,7 @@ otherwise, run
 - [ ] `--base-url http://127.0.0.1:8765` without `--dev-network` exits with status 2
 - [ ] Without `BEASTTAGXR_TOKEN`: `network_disabled` is logged, rings have an amber `!`, no panel opens after dwell, and the top-right indicator asks for `BEASTTAGXR_TOKEN`
 - [ ] With a real JWT, `token_claims` logs subject, issuer, audience and expiry, and never the token (`grep` the logs for its first characters)
-- [ ] `BEASTTAGXR_TOKEN=expired`: the first lookup logs `authentication_rejected`, all rings become unavailable, panels close, and the indicator asks to reauthenticate and restart
+- [ ] `BEASTTAGXR_TOKEN=expired`: the startup health probe logs `authentication_rejected` before any tag is seen, all rings are unavailable, no panel opens, and the indicator asks to reauthenticate and restart
 
 ### Device data
 
@@ -108,9 +108,23 @@ otherwise, run
 - [ ] Detection, rendering and selection stay fluid while requests time out
 - [ ] Shutdown (`Q`) during a slow request exits promptly with status 0
 
+### Status dot, center marker and HUD area
+
+- [ ] With no tag in view, the dot at the top left of the safe area pulses about once per second
+- [ ] With the mock running, the dot turns from gray to green within a second of startup (`server_state_changed` `reachable`)
+- [ ] Stopping the mock turns the dot amber within one `network.health_interval_ms`; restarting it turns it green again
+- [ ] Without `BEASTTAGXR_TOKEN` the dot is amber and `--log-level debug` shows no `/health` requests; with `expired` it is red
+- [ ] Covering the camera does not stop the pulse; unplugging it stops the pulse before the camera error appears
+- [ ] The crosshair sits at the mapped frame center: a tag placed on it is selected, and it moves with offset and scale in calibration
+- [ ] Faint corner brackets mark the safe area; `hud.show_safe_area: false` and `hud.show_center_marker: false` hide them
+- [ ] In calibration, `Tab` shows `[HUD area]`; arrows move and Shift+arrows resize the outline; `R` restores it; `Tab` returns to `[mapping]`
+- [ ] `Enter` prints a fragment with the new `hud_safe_area`; `Escape` restores both the area and the mapping
+- [ ] On the VITURE, the HUD area can be fitted to the comfortably visible part of the display
+
 ### Real service (HTTPS)
 
 - [ ] Against the real HTTPS service, certificate and hostname verification succeed and the panels match the service data
+- [ ] The real service answers `GET /health`; the dot is green
 - [ ] A redirecting endpoint is reported as "Redirect rejected" and is not followed
 
 ## Phase 3: mock actions

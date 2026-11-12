@@ -38,6 +38,7 @@ core_sources = files(
   'src/network/api_schema.cpp',
   'src/network/device_directory.cpp',
   'src/network/endpoint.cpp',
+  'src/network/health_monitor.cpp',
   'src/network/jwt.cpp',
 )
 
@@ -161,6 +162,7 @@ if doctest_dep.found()
       'tests/unit/test_config.cpp',
       'tests/unit/test_device_directory.cpp',
       'tests/unit/test_endpoint.cpp',
+      'tests/unit/test_health_monitor.cpp',
       'tests/unit/test_jwt.cpp',
       'tests/unit/test_keyboard.cpp',
       'tests/unit/test_mapping.cpp',
