@@ -2,9 +2,11 @@
 
 #include "detection/marker_tracker.hpp"
 #include "detection/selection.hpp"
+#include "hud/calibration.hpp"
 #include "hud/mapping.hpp"
 #include "hud/scene.hpp"
 #include "network/device_directory.hpp"
+#include "network/health_monitor.hpp"
 
 #include <optional>
 #include <string>
@@ -19,6 +21,7 @@ struct SceneInputs {
     AppMode mode = AppMode::Hud;
     Color background;
     MappingConfig mapping; // Working mapping in calibration mode.
+    CalibrationTarget calibration_target = CalibrationTarget::Mapping;
     Rect roi_px;
     double aspect = 16.0 / 9.0;       // Display width / height.
     std::vector<const Track*> tracks; // Confirmed tracks.
@@ -26,6 +29,10 @@ struct SceneInputs {
     // Device state per confirmed marker; a missing entry counts as loading.
     std::unordered_map<MarkerId, DeviceView, MarkerIdHash> devices;
     AuthState auth = AuthState::Active;
+    ServerState server = ServerState::Unknown;
+    bool frames_fresh = true; // A frame was processed within the last second.
+    bool show_center_marker = true;
+    bool show_safe_area = true;
     double time_s = 0.0; // Animation clock (loading pulse).
     std::string camera_description;
     std::vector<SceneNotification> notifications;

@@ -42,12 +42,16 @@ bool is_valid_code(std::string_view code);
 // Request paths (docs/api.md 4, 5). Callers pass validated identifiers.
 std::string marker_path(const MarkerId& marker);
 std::string device_path(std::string_view device_id);
+std::string health_path();
 
 // Each parser rejects the whole response with a reason, or returns a fully
 // validated value. Field-level problems are recorded on the field instead.
 std::expected<MarkerBinding, std::string> parse_marker_binding(std::string_view body,
                                                                const MarkerId& requested);
 std::expected<Device, std::string> parse_device(std::string_view body, std::string_view requested_device_id);
+
+// `{"schema_version": 1, "status": "ok"}` (docs/api.md 10).
+std::expected<ServiceHealth, std::string> parse_service_health(std::string_view body);
 
 // Reads the structured error body (spec 11.8); nothing if it is malformed.
 std::optional<ApiError> parse_api_error(std::string_view body);

@@ -14,6 +14,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 | `GET /sites/{site_id}/markers/{family}/{tag_id}` | Marker resolution (§4) | 2 |
 | `GET /devices/{device_id}` | Device lookup (§5) | 2 |
 | `POST /action-invocations` | Action invocation (§6) | 3 |
+| `GET /health` | Service health probe (§10) | 2 |
 
 A reference mock implementation is [`scripts/mock-service.bb`](../scripts/mock-service.bb)
 (§9).
@@ -425,6 +426,8 @@ success, and refreshes the device. It MAY retry with the same
    and at least 10 seconds have passed since the failure. Other failures are
    repeated only by `Refresh`.
 5. Without a token the client sends no requests (spec 12.1).
+6. The health probe (§10) is the one periodic request. It never refreshes
+   device data.
 
 At most one request per binding and one per device is in flight. Requests go
 through a bounded queue of 16 entries, and a full queue counts as a transient
@@ -466,7 +469,7 @@ release.
 
 ## 9. Mock service
 
-`scripts/mock-service.bb` implements §4 and §5 over plain HTTP on the
+`scripts/mock-service.bb` implements §4, §5 and §10 over plain HTTP on the
 loopback interface, for development and the demo checklist:
 
 ```sh
@@ -479,3 +482,48 @@ The mock accepts any non-empty bearer token, except `expired`, which returns
 artificial delay or a raw (invalid) body per device, to exercise the
 `loading` and `unavailable` states. It answers `POST /action-invocations`
 with `501` until phase 3.
+
+---
+
+## 10. Health probe
+
+```http
+GET /health
+```
+
+Tells the client whether the service is reachable and accepts its token,
+independently of any marker. The client uses it for the HUD status dot
+(D-066, D-094).
+
+### 10.1 Response `200`
+
+```json
+{
+  "schema_version": 1,
+  "status": "ok"
+}
+```
+
+| Property | Type | Required | Rules |
+|---|---|---|---|
+| `schema_version` | integer | yes | Must be `1` |
+| `status` | string | yes | Must be `"ok"` |
+
+A service that is up but not able to serve device data SHOULD answer `503`
+with a structured error rather than `200`.
+
+### 10.2 Client behaviour
+
+- Authentication is required as for every endpoint (§2). A `401` from the
+  probe is handled like any other `401` (§3.4, spec 12.2).
+- The first probe is sent at startup. The next is sent
+  `network.health_interval_ms` (default 10,000 ms) after the answer. At most
+  one probe is in flight; a probe without a result after three intervals is
+  abandoned.
+- No probe is sent without a token or after a `401`.
+- The client reports the service as reachable after a `200` with a valid
+  body. That state expires after three intervals without another success. Any
+  other outcome, including a `404` from a service without this endpoint,
+  reports it as unreachable, except a full client queue, which changes
+  nothing.
+- Failures are not retried early; the next probe follows the interval.

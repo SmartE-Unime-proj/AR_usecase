@@ -36,6 +36,12 @@ const char* to_string(CalibrationAction action) {
         return "increase_scale";
     case CalibrationAction::DecreaseScale:
         return "decrease_scale";
+    case CalibrationAction::IncreaseHeight:
+        return "increase_height";
+    case CalibrationAction::DecreaseHeight:
+        return "decrease_height";
+    case CalibrationAction::SwitchTarget:
+        return "switch_target";
     case CalibrationAction::ToggleFlipX:
         return "toggle_flip_x";
     case CalibrationAction::Reset:
@@ -87,9 +93,9 @@ std::optional<InputEvent> translate_calibration(const KeyPress& p) {
     case Key::Right:
         return p.shift ? CalibrationAction::IncreaseScale : CalibrationAction::OffsetRight;
     case Key::Up:
-        return CalibrationAction::OffsetUp;
+        return p.shift ? CalibrationAction::IncreaseHeight : CalibrationAction::OffsetUp;
     case Key::Down:
-        return CalibrationAction::OffsetDown;
+        return p.shift ? CalibrationAction::DecreaseHeight : CalibrationAction::OffsetDown;
     default:
         break;
     }
@@ -98,6 +104,8 @@ std::optional<InputEvent> translate_calibration(const KeyPress& p) {
         return std::nullopt;
     }
     switch (p.key) {
+    case Key::Tab:
+        return CalibrationAction::SwitchTarget;
     case Key::F:
         return CalibrationAction::ToggleFlipX;
     case Key::R:

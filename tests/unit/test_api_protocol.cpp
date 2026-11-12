@@ -144,3 +144,17 @@ TEST_CASE("local failures") {
     CHECK(f.transient);
     CHECK(f.message == "Request queue full");
 }
+
+TEST_CASE("a 200 health response becomes a ServiceHealth result") {
+    const ApiRequest probe{9, ApiRequestKind::Health, {}, ""};
+    CHECK(probe.path() == "/health");
+    auto r = interpret_response(probe, http(200, R"({"schema_version":1,"status":"ok"})"));
+    CHECK(r.kind == ApiRequestKind::Health);
+    REQUIRE(std::holds_alternative<ServiceHealth>(r.outcome));
+    CHECK(std::get<ServiceHealth>(r.outcome).status == "ok");
+
+    CHECK(failure_of(interpret_response(probe, http(200, R"({"schema_version":1})"))).kind ==
+          FailureKind::InvalidResponse);
+    CHECK(failure_of(interpret_response(probe, http(404, ""))).message == "Health endpoint not found");
+    CHECK(failure_of(interpret_response(probe, http(401, ""))).kind == FailureKind::Unauthenticated);
+}

@@ -161,6 +161,24 @@ owner's confirmation).
 *Decision:* A live mark uses its severity color. A loading mark is neutral gray and pulses between 35 % and 100 % opacity every 1.2 s. An unavailable mark is neutral gray with an amber `!` in its center. Lost marks keep the phase 1 dashed ring and `LOST` label. A panel opens only for live or unavailable markers. A loading marker keeps `panel_open` set, so its panel appears as soon as data arrives, without another dwell. Without a token, or after a `401`, no panel opens, and a persistent indicator at the top right of the safe area explains what to do. The live panel shows the name (or `Tag N`), the scoped identity plus the device id, the status label in the severity color (`LOST  -  label` when lost), the fields (invalid ones as an amber `Invalid`), and a footer with the update time and `Refreshing...`. The unavailable panel shows `Unavailable` and the reason. The panel widens to fit its text, up to 90 % of the display, and puts a field's value on its own line if the row still does not fit.
 *Consequences:* Phase 1 diagnostic rows (center distance, margin, camera position) are gone from the panel; calibration mode still shows them.
 
+### D-066 — Status dot: liveness and service state (2026-11-12, Accepted)
+*Context:* With no tag in view the HUD was blank, so a running pipeline could not be told apart from a stalled one, and service reachability was only visible after a lookup failed.
+*Decision:* A small disc at the top-left corner of the safe area, before the diagnostics lines, in both modes. It pulses between 35 % and 100 % opacity once per second while a camera frame has been processed within the last second, and holds at 35 % otherwise. Its color shows the service state from the health probe (D-094): gray = unknown (no answer yet, or the last success is stale), green = reachable, amber = unreachable or no token, red = token rejected. The existing text indicators (no token, rejection, waiting for frames) stay, because color is never the only signal (spec 5.7).
+*Consequences:* A frozen dot means a stalled capture or render loop, even before the "Waiting for camera frames" message appears.
+
+### D-067 — Center marker (2026-11-12, Accepted)
+*Context:* Selection measures from the camera-frame center (spec 8.1), but that point was not visible, so it was unclear where to turn to select another tag.
+*Decision:* A faint open crosshair (four arms around a gap, 35 % gray) at `map_to_hud(0.5, 0.5)`, the mapped frame center, not the display center. It is drawn under the rings, in both modes, only when it lies inside the safe area. `hud.show_center_marker` (default true) turns it off.
+*Consequences:* After calibration the crosshair shows the camera's aim through the glasses; a tag brought onto it becomes the selection candidate.
+
+### D-068 — Safe-area corner brackets in the normal HUD (2026-11-12, Accepted)
+*Decision:* `Scene::show_safe_area` becomes `SafeAreaStyle` (`Hidden`, `Corners`, `Outline`). Calibration keeps the full outline. The normal HUD draws short L-shaped brackets at the four corners when `hud.show_safe_area` is true (the default). A full outline would box in the wearer's view; corners are enough to show where off-screen arrows appear. Confirmed by the owner.
+
+### D-069 — HUD-area target in calibration (2026-11-12, Accepted)
+*Context:* Spec 6.4 lists scale, offset and flip only; the safe area could be changed only in the configuration file.
+*Decision:* An extension to spec 6.4, confirmed by the owner. `Tab` toggles the calibration target between `Mapping` and `SafeArea` (shown as `[mapping]` / `[HUD area]`). In the `SafeArea` target, arrows move the area by 0.005, Shift+Left/Right change its width and Shift+Up/Down its height by 0.01 about the center (each edge moves one step), the area is kept on screen and at least 0.2 in each dimension, `R` restores the area from before calibration, and `F` does nothing. Shift+Up/Down do nothing in the `Mapping` target. D-060 still applies to the `Mapping` target. Cancel restores both. The accepted fragment already contains `hud_safe_area`.
+*Consequences:* The documented procedure sets the area first, because the mapping is relative to it (spec 6.2) and changing the area moves every ring.
+
 ## Configuration and CLI
 
 ### D-070 — Configuration strictness (2026-11-10, Accepted)
@@ -177,6 +195,9 @@ owner's confirmation).
 
 ### D-074 — Network configuration additions (2026-11-10, Accepted)
 *Decision:* `network.development_mode` (default false, also `--dev-network`) is the explicit switch of spec 12.4. `--base-url` overrides `network.base_url`. `network.maximum_response_bytes` is limited to 1..65536 (spec 11.9), and `network.request_timeout_ms` to 1..30000.
+
+### D-075 — HUD indicator and health probe settings (2026-11-12, Accepted)
+*Decision:* Added `hud.show_center_marker` and `hud.show_safe_area` (both default true) and `network.health_interval_ms` (default 10000, limited to 1000..600000 so a typo cannot flood the service or disable the indicator).
 
 ## Network and device service
 
@@ -211,6 +232,11 @@ owner's confirmation).
 
 ### D-093 — Cache bounds (2026-11-10, Accepted)
 *Decision:* The binding and device caches each hold at most 64 entries. When an insertion exceeds that, the least recently used entry without a pending request is evicted. An evicted marker is simply looked up again if it is confirmed later.
+
+### D-094 — Health probe (2026-11-12, Accepted)
+*Context:* Lookups are only made for confirmed markers, so with no tag in view the client knew nothing about the service. The owner chose a dedicated endpoint over inferring state from the last lookup.
+*Decision:* `GET /health` (docs/api.md 10), authenticated like every endpoint, answering `{"schema_version": 1, "status": "ok"}`. The core `HealthMonitor` schedules one probe at startup and then one per `network.health_interval_ms` after each answer, keeps at most one in flight, abandons a probe without a result after three intervals, and sends nothing without a token or after a rejection. It reads `AuthState` from `DeviceDirectory` instead of tracking authentication itself. A probe's `401` is passed to `DeviceDirectory::apply`, which rejects as for any other `401`. Probe ids start at 2^62 so they never collide with directory ids in the shared worker queue or the logs. A queue-full local failure leaves the state unchanged. Only state changes are logged at info (`server_state_changed`); routine probes are logged at debug (`health_checked`).
+*Consequences:* An invalid token is now detected at startup, before any tag is seen, so the rejection notice and the red dot appear immediately. A service without the endpoint shows as unreachable (amber) while lookups may still work. The probe is the one periodic request; device data is still never refreshed automatically (D-091). `scripts/mock-service.bb` answers the probe.
 
 ## Tooling
 

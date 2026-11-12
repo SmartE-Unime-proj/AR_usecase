@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- HUD orientation and status aids:
+  - A status dot at the top left of the safe area. It pulses while camera
+    frames are being processed, and its color shows the device service state:
+    gray unknown, green reachable, amber unreachable or no token, red token
+    rejected.
+  - `GET /health` probe (docs/api.md 10, also served by the mock service),
+    sent at startup and every `network.health_interval_ms` (default 10 s).
+    An invalid token is now reported at startup, before any tag is seen.
+  - A faint crosshair at the mapped camera-frame center, the point that
+    selection measures from (`hud.show_center_marker`).
+  - Corner brackets marking the safe area in the normal HUD
+    (`hud.show_safe_area`).
+  - HUD-area calibration: `Tab` switches calibration between the mapping and
+    the safe area; arrows move the area and Shift+arrows resize it.
 - Phase 2 REST integration (specification section 22.2):
   - Formal device service API: `docs/api.md` (normative) and
     `docs/openapi.yaml`, covering marker resolution, device lookup, the

@@ -67,7 +67,14 @@ std::string_view severity_name(Severity s) {
 
 void log_mapping(std::string_view event, const MappingConfig& m) {
     log::info("calibration", event,
-              {{"scale", m.scale}, {"offset_x", m.offset.x}, {"offset_y", m.offset.y}, {"flip_x", m.flip_x}});
+              {{"scale", m.scale},
+               {"offset_x", m.offset.x},
+               {"offset_y", m.offset.y},
+               {"flip_x", m.flip_x},
+               {"safe_left", m.safe_area.left},
+               {"safe_top", m.safe_area.top},
+               {"safe_width", m.safe_area.width},
+               {"safe_height", m.safe_area.height}});
 }
 
 } // namespace
@@ -75,7 +82,7 @@ void log_mapping(std::string_view event, const MappingConfig& m) {
 Application::Application(Config config, ApplicationOptions options)
     : config_(std::move(config)), options_(std::move(options)), tracker_(tracker_config(config_)),
       selection_(selection_config(config_)), directory_(DirectoryConfig{}, !options_.token.empty()),
-      mapping_(config_.mapping) {
+      health_(HealthConfig{Millis{config_.network.health_interval_ms}}), mapping_(config_.mapping) {
     input_adapters_.push_back(&keyboard_);
 }
 
@@ -445,7 +452,13 @@ void Application::sync_devices(TimePoint now) {
 }
 
 void Application::submit_requests(TimePoint now) {
-    for (ApiRequest& request : directory_.take_requests()) {
+    std::vector<ApiRequest> requests = directory_.take_requests();
+    if (network_) {
+        if (auto probe = health_.due(now, directory_.auth())) {
+            requests.push_back(std::move(*probe));
+        }
+    }
+    for (ApiRequest& request : requests) {
         const std::string path = request.path();
         const std::uint64_t id = request.id;
         const std::string_view kind = to_string(request.kind);
@@ -463,6 +476,10 @@ void Application::submit_requests(TimePoint now) {
 }
 
 void Application::handle_result(const ApiResult& result, TimePoint now) {
+    if (result.kind == ApiRequestKind::Health) {
+        handle_health_result(result, now);
+        return;
+    }
     const DirectoryUpdate update = directory_.apply(result, now);
     const MarkerId& m = result.marker;
     if (const auto* binding = std::get_if<MarkerBinding>(&result.outcome)) {
@@ -516,15 +533,45 @@ void Application::handle_result(const ApiResult& result, TimePoint now) {
         log::debug("network", "stale_result_ignored", {{"request_id", result.request_id}});
     }
     if (update.auth_rejected) {
-        const ApiFailure* f = result.failure();
-        log::error("auth", "authentication_rejected",
-                   {{"http_status", f ? f->http_status : 0}, {"error_code", f ? f->error_code : ""}});
-        notify("Authentication rejected: device data hidden", now, kErrorColor);
+        report_auth_rejected(result, now);
     }
     if (update.refresh_failed) {
         const ApiFailure* f = result.failure();
         notify("Refresh failed: " + (f ? f->message : std::string("unknown error")), now, kWarnColor);
     }
+}
+
+// Only state changes are logged at info level, so a service that stays down
+// does not flood the log with one warning per probe.
+void Application::handle_health_result(const ApiResult& result, TimePoint now) {
+    const ServerState before = health_.state(now, directory_.auth());
+    health_.apply(result, now);
+    const ApiFailure* f = result.failure();
+    if (f && f->kind == FailureKind::Unauthenticated) {
+        // The directory owns authentication: a probe's 401 hides device data
+        // and stops requests like any other 401 (spec 12.2).
+        if (directory_.apply(result, now).auth_rejected) {
+            report_auth_rejected(result, now);
+        }
+    }
+    const ServerState after = health_.state(now, directory_.auth());
+    const bool changed = after != before;
+    log::write(changed ? log::Level::Info : log::Level::Debug, "network",
+               changed ? "server_state_changed" : "health_checked",
+               {{"request_id", result.request_id},
+                {"state", to_string(after)},
+                {"failure", f ? to_string(f->kind) : ""},
+                {"http_status", f ? f->http_status : result.http_status},
+                {"error_code", f ? f->error_code : ""},
+                {"detail", f ? f->detail : ""},
+                {"latency_ms", result.latency_ms}});
+}
+
+void Application::report_auth_rejected(const ApiResult& result, TimePoint now) {
+    const ApiFailure* f = result.failure();
+    log::error("auth", "authentication_rejected",
+               {{"http_status", f ? f->http_status : 0}, {"error_code", f ? f->error_code : ""}});
+    notify("Authentication rejected: device data hidden", now, kErrorColor);
 }
 
 void Application::refresh_selected(TimePoint now) {
@@ -576,11 +623,16 @@ void Application::render(TimePoint now) {
     in.mode = mode_;
     in.background = config_.hud.background;
     in.mapping = calibration_ ? calibration_->working() : mapping_;
+    in.calibration_target = calibration_ ? calibration_->target() : CalibrationTarget::Mapping;
     in.roi_px = roi_px_;
     in.aspect = static_cast<double>(w) / h;
     in.tracks = tracker_.confirmed_tracks();
     in.selection = selection_.state();
     in.auth = directory_.auth();
+    in.server = health_.state(now, in.auth);
+    in.frames_fresh = !fatal_error_ && now - last_frame_time_ <= 1s;
+    in.show_center_marker = config_.hud.show_center_marker;
+    in.show_safe_area = config_.hud.show_safe_area;
     in.time_s = std::chrono::duration<double>(now - start_time_).count();
     for (const Track* t : in.tracks) {
         in.devices.emplace(t->id, directory_.view(t->id));

@@ -20,6 +20,11 @@ struct MarkerBinding {
     std::int64_t binding_version = 0;
 };
 
+// Successful `GET /health` (docs/api.md 10). `status` is always "ok".
+struct ServiceHealth {
+    std::string status;
+};
+
 struct DeviceStatus {
     std::string code;
     Severity severity = Severity::Unknown;

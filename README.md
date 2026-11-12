@@ -68,9 +68,10 @@ BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 
 | Key | HUD | Calibration |
 |---|---|---|
-| Arrows | Up/Down: previous/next item | Offset |
-| Shift + Left/Right | | Scale |
-| Tab / Shift+Tab | Next / previous item | |
+| Arrows | Up/Down: previous/next item | Offset, or move the HUD area |
+| Shift + Left/Right | | Scale, or HUD-area width |
+| Shift + Up/Down | | HUD-area height |
+| Tab / Shift+Tab | Next / previous item | Switch between mapping and HUD area (Tab) |
 | Enter / Space | Activate | Accept (Enter) |
 | Escape / Backspace | Back (close panel) | Cancel (Escape) |
 | R / F5 | Refresh selected device | Reset (R) |
@@ -79,6 +80,12 @@ BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 | Q | Quit | |
 
 Until phase 3, item navigation and Activate have nothing to act on.
+
+The dot at the top left pulses while camera frames are processed. Its color
+shows the device service: gray unknown, green reachable, amber unreachable or
+no token, red token rejected. The faint crosshair marks the camera-frame
+center: the tag closest to it is selected. See
+[calibration](docs/calibration.md#orientation-aids).
 
 ## Printing tags
 

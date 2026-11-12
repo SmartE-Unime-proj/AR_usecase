@@ -44,12 +44,15 @@
     "background": [0.0, 0.0, 0.0, 1.0],
     "fullscreen": true,
     "hide_cursor": true,
-    "font": ""
+    "font": "",
+    "show_center_marker": true,
+    "show_safe_area": true
   },
 
   "network": {
     "base_url": "https://example.invalid",
     "request_timeout_ms": 3000,
+    "health_interval_ms": 10000,
     "maximum_response_bytes": 65536,
     "allow_redirects": false,
     "verify_certificate": true,

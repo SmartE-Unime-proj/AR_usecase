@@ -6,8 +6,8 @@ info:
   title: BeastTagXR Device Service
   version: "1"
   description: >
-    Marker resolution, device lookup and action invocation for the BeastTagXR
-    HUD client. All responses are UTF-8 JSON of at most 64 KiB. Redirects are
+    Marker resolution, device lookup, action invocation and a health probe for
+    the BeastTagXR HUD client. All responses are UTF-8 JSON of at most 64 KiB. Redirects are
     never followed by the client.
 servers:
   - url: https://devices.example.invalid
@@ -53,6 +53,21 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+
+  /health:
+    get:
+      operationId: getHealth
+      summary: Service health probe (docs/api.md 10)
+      responses:
+        "200":
+          description: The service is up and accepts the token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "5XX": { $ref: "#/components/responses/Error" }
 
@@ -141,6 +156,13 @@ components:
         tag_id: { $ref: "#/components/schemas/TagId" }
         device_id: { $ref: "#/components/schemas/ScopeToken" }
         binding_version: { type: integer, minimum: 0 }
+
+    Health:
+      type: object
+      required: [schema_version, status]
+      properties:
+        schema_version: { $ref: "#/components/schemas/SchemaVersion" }
+        status: { const: ok }
 
     Device:
       type: object

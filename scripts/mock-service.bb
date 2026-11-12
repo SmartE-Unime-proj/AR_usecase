@@ -1,10 +1,10 @@
 #!/usr/bin/env bb
 ;; Mock BeastTagXR device service (docs/api.md 9).
 ;;
-;; Serves marker resolution and device lookup from a JSON data file over plain
-;; HTTP on a loopback address, for development and the demo checklist. Run the
-;; client with network.development_mode and a loopback base_url, for example
-;; config/beasttagxr.mock.json.
+;; Serves the health probe, marker resolution and device lookup from a JSON
+;; data file over plain HTTP on a loopback address, for development and the
+;; demo checklist. Run the client with network.development_mode and a
+;; loopback base_url, for example config/beasttagxr.mock.json.
 ;;
 ;; Authentication: any non-empty bearer token is accepted, except "expired",
 ;; which returns 401 token_expired. With --token, only that exact token is
@@ -81,6 +81,9 @@
   (let [method (:request-method req)
         uri (:uri req)]
     (cond
+      (and (= method :get) (= uri "/health"))
+      (json-response 200 {:schema_version 1 :status "ok"})
+
       (and (= method :get) (re-matches #"/sites/([A-Za-z0-9._-]{1,64})/markers/([A-Za-z0-9._-]{1,64})/(\d{1,10})" uri))
       (let [[_ site family tag-id] (re-matches #"/sites/([^/]+)/markers/([^/]+)/(\d+)" uri)]
         (marker-response data site family tag-id))

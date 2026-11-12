@@ -21,6 +21,9 @@ TEST_CASE("defaults are valid and match the specification") {
     CHECK(c.selection.challenger_improvement_ratio == doctest::Approx(0.10));
     CHECK(c.selection.dwell_ms == 1000);
     CHECK(c.mapping.safe_area == Rect{0.05, 0.05, 0.90, 0.90});
+    CHECK(c.hud.show_center_marker);
+    CHECK(c.hud.show_safe_area);
+    CHECK(c.network.health_interval_ms == 10000);
 }
 
 TEST_CASE("JSON configuration overrides only the keys present") {
@@ -165,4 +168,25 @@ TEST_CASE("command-line network overrides") {
     CHECK(c.network.base_url == "http://localhost:8765");
     CHECK(c.network.development_mode);
     CHECK(validate(c).has_value());
+}
+
+TEST_CASE("HUD indicator and health probe settings") {
+    Config c;
+    auto r = apply_json_config(c, R"({
+        "hud": {"show_center_marker": false, "show_safe_area": false},
+        "network": {"health_interval_ms": 5000}
+    })");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    CHECK_FALSE(c.hud.show_center_marker);
+    CHECK_FALSE(c.hud.show_safe_area);
+    CHECK(c.network.health_interval_ms == 5000);
+    CHECK(validate(c).has_value());
+
+    c.network.health_interval_ms = 0;
+    CHECK_FALSE(validate(c).has_value());
+    c.network.health_interval_ms = 999;
+    CHECK_FALSE(validate(c).has_value());
+    c.network.health_interval_ms = 600001;
+    CHECK_FALSE(validate(c).has_value());
 }

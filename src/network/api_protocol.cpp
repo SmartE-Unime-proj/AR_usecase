@@ -47,6 +47,18 @@ ApiFailure transport_failure(const TransportError& e) {
     return f;
 }
 
+const char* not_found_message(ApiRequestKind kind) {
+    switch (kind) {
+    case ApiRequestKind::ResolveMarker:
+        return "Marker not registered";
+    case ApiRequestKind::FetchDevice:
+        return "Device not found";
+    case ApiRequestKind::Health:
+        return "Health endpoint not found";
+    }
+    return "Not found";
+}
+
 ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response) {
     ApiFailure f;
     f.http_status = response.status;
@@ -62,8 +74,7 @@ ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response)
         f.message = "Access denied";
     } else if (s == 404) {
         f.kind = FailureKind::NotFound;
-        f.message =
-            request.kind == ApiRequestKind::ResolveMarker ? "Marker not registered" : "Device not found";
+        f.message = not_found_message(request.kind);
     } else if (s >= 200 && s < 300) {
         f.kind = FailureKind::InvalidResponse;
         f.message = "Invalid service response";
@@ -95,7 +106,15 @@ ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response)
 } // namespace
 
 std::string ApiRequest::path() const {
-    return kind == ApiRequestKind::ResolveMarker ? marker_path(marker) : device_path(device_id);
+    switch (kind) {
+    case ApiRequestKind::ResolveMarker:
+        return marker_path(marker);
+    case ApiRequestKind::FetchDevice:
+        return device_path(device_id);
+    case ApiRequestKind::Health:
+        return health_path();
+    }
+    return {};
 }
 
 std::string_view to_string(ApiRequestKind kind) {
@@ -104,6 +123,8 @@ std::string_view to_string(ApiRequestKind kind) {
         return "resolve_marker";
     case ApiRequestKind::FetchDevice:
         return "fetch_device";
+    case ApiRequestKind::Health:
+        return "health";
     }
     return "unknown";
 }
@@ -154,7 +175,8 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
         f.detail = std::move(detail);
         return f;
     };
-    if (request.kind == ApiRequestKind::ResolveMarker) {
+    switch (request.kind) {
+    case ApiRequestKind::ResolveMarker: {
         auto binding = parse_marker_binding(outcome->body, request.marker);
         if (binding) {
             r.device_id = binding->device_id;
@@ -162,13 +184,26 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
         } else {
             r.outcome = invalid(binding.error());
         }
-    } else {
+        break;
+    }
+    case ApiRequestKind::FetchDevice: {
         auto device = parse_device(outcome->body, request.device_id);
         if (device) {
             r.outcome = std::move(*device);
         } else {
             r.outcome = invalid(device.error());
         }
+        break;
+    }
+    case ApiRequestKind::Health: {
+        auto health = parse_service_health(outcome->body);
+        if (health) {
+            r.outcome = std::move(*health);
+        } else {
+            r.outcome = invalid(health.error());
+        }
+        break;
+    }
     }
     return r;
 }

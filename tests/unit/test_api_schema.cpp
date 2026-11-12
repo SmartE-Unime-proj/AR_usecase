@@ -348,3 +348,14 @@ TEST_CASE("error bodies") {
     CHECK_FALSE(parse_api_error(R"({"error": "boom"})"));
     CHECK_FALSE(parse_api_error(R"({"error": {"message": "no code"}})"));
 }
+
+TEST_CASE("health") {
+    auto ok = parse_service_health(R"({"schema_version": 1, "status": "ok"})");
+    REQUIRE(ok.has_value());
+    CHECK(ok->status == "ok");
+    CHECK_FALSE(parse_service_health(R"({"schema_version": 2, "status": "ok"})").has_value());
+    CHECK_FALSE(parse_service_health(R"({"schema_version": 1, "status": "degraded"})").has_value());
+    CHECK_FALSE(parse_service_health(R"({"schema_version": 1, "status": 1})").has_value());
+    CHECK_FALSE(parse_service_health(R"({"schema_version": 1})").has_value());
+    CHECK_FALSE(parse_service_health("not json").has_value());
+}

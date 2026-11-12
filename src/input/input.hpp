@@ -14,8 +14,11 @@ enum class CalibrationAction {
     OffsetRight,
     OffsetUp,
     OffsetDown,
-    IncreaseScale,
+    IncreaseScale, // Wider HUD area in the SafeArea target.
     DecreaseScale,
+    IncreaseHeight, // HUD-area target only.
+    DecreaseHeight,
+    SwitchTarget, // Mapping <-> HUD area.
     ToggleFlipX,
     Reset,
     Accept,

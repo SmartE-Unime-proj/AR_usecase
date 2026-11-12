@@ -33,13 +33,14 @@ using HttpOutcome = std::expected<HttpResponse, TransportError>;
 
 // ---- API requests and results -----------------------------------------------
 
-enum class ApiRequestKind { ResolveMarker, FetchDevice };
+enum class ApiRequestKind { ResolveMarker, FetchDevice, Health };
 
 struct ApiRequest {
     std::uint64_t id = 0;
     ApiRequestKind kind = ApiRequestKind::ResolveMarker;
     MarkerId marker;       // ResolveMarker.
     std::string device_id; // FetchDevice.
+    // Health carries neither.
 
     std::string path() const;
 };
@@ -74,7 +75,7 @@ struct ApiResult {
     std::string device_id;
     long http_status = 0;
     double latency_ms = 0.0;
-    std::variant<MarkerBinding, Device, ApiFailure> outcome;
+    std::variant<MarkerBinding, Device, ServiceHealth, ApiFailure> outcome;
 
     const ApiFailure* failure() const { return std::get_if<ApiFailure>(&outcome); }
 };

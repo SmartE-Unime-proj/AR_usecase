@@ -8,6 +8,7 @@
 #include "hud/calibration.hpp"
 #include "input/keyboard_adapter.hpp"
 #include "network/device_directory.hpp"
+#include "network/health_monitor.hpp"
 
 #include <deque>
 #include <memory>
@@ -61,6 +62,8 @@ private:
     void sync_devices(TimePoint now);
     void submit_requests(TimePoint now);
     void handle_result(const ApiResult& result, TimePoint now);
+    void handle_health_result(const ApiResult& result, TimePoint now);
+    void report_auth_rejected(const ApiResult& result, TimePoint now);
     void refresh_selected(TimePoint now);
     void log_tracker_events(const TrackerEvents& events, bool from_update);
     void notify(std::string text, TimePoint now, Color color = {1.0f, 1.0f, 1.0f, 1.0f});
@@ -82,6 +85,7 @@ private:
     MarkerTracker tracker_;
     SelectionController selection_;
     DeviceDirectory directory_;
+    HealthMonitor health_;
     MappingConfig mapping_;
     std::optional<CalibrationSession> calibration_;
     AppMode mode_ = AppMode::Hud;
