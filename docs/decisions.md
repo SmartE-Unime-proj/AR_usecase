@@ -179,6 +179,11 @@ owner's confirmation).
 *Decision:* An extension to spec 6.4, confirmed by the owner. `Tab` toggles the calibration target between `Mapping` and `SafeArea` (shown as `[mapping]` / `[HUD area]`). In the `SafeArea` target, arrows move the area by 0.005, Shift+Left/Right change its width and Shift+Up/Down its height by 0.01 about the center (each edge moves one step), the area is kept on screen and at least 0.2 in each dimension, `R` restores the area from before calibration, and `F` does nothing. Shift+Up/Down do nothing in the `Mapping` target. D-060 still applies to the `Mapping` target. Cancel restores both. The accepted fragment already contains `hud_safe_area`.
 *Consequences:* The documented procedure sets the area first, because the mapping is relative to it (spec 6.2) and changing the area moves every ring.
 
+### D-095 — Demonstration camera feed (2026-11-13, Accepted)
+*Context:* During remote demonstrations the owner shares the VITURE display in a video call. On a black background, viewers cannot tell what the rings point at. Spec 5.1 allowed the camera image only during calibration. The owner approved amending it.
+*Decision:* An opt-in feed drawn behind the HUD in the normal mode. `V` toggles it. `hud.camera_feed` (default false) or `--camera-feed` sets the starting state. It reuses the calibration preview: the luma of the detection ROI, drawn through the mapping (D-061) so rings sit on the tags, with the tint factor taken from `hud.camera_feed_brightness` (default 0.8; calibration stays at 0.55). It is greyscale only, because the capture keeps only luma (D-030) and colour would need a second per-frame copy and a conversion. The feed is drawn only while frames are fresh, so a stalled camera never leaves a frozen image. The toggle shows a transient notification and no persistent indicator. Calibration ignores `V` and always shows its own preview.
+*Consequences:* In the glasses, the feed covers the optical view of the mapped region, so it is meant for screen sharing and not for normal use. If the mapping does not cover the display, the rest of the screen stays black.
+
 ## Configuration and CLI
 
 ### D-070 — Configuration strictness (2026-11-10, Accepted)

@@ -200,7 +200,7 @@ void read_config(const Reader& root, Config& c) {
     if (root.has("hud")) {
         Reader r = root.child("hud");
         r.check_keys({"ui_scale", "background", "fullscreen", "hide_cursor", "font", "show_center_marker",
-                      "show_safe_area"});
+                      "show_safe_area", "camera_feed", "camera_feed_brightness"});
         r.read("ui_scale", c.hud.ui_scale);
         r.read("background", c.hud.background);
         r.read("fullscreen", c.hud.fullscreen);
@@ -208,6 +208,8 @@ void read_config(const Reader& root, Config& c) {
         r.read("font", c.hud.font);
         r.read("show_center_marker", c.hud.show_center_marker);
         r.read("show_safe_area", c.hud.show_safe_area);
+        r.read("camera_feed", c.hud.camera_feed);
+        r.read("camera_feed_brightness", c.hud.camera_feed_brightness);
     }
     if (root.has("network")) {
         Reader r = root.child("network");
@@ -350,6 +352,8 @@ std::expected<void, std::string> validate(const Config& c) {
         if (v < 0.0f || v > 1.0f)
             return fail("hud.background components must be in [0, 1]");
     }
+    if (c.hud.camera_feed_brightness < 0.0 || c.hud.camera_feed_brightness > 1.0)
+        return fail("hud.camera_feed_brightness must be in [0, 1]");
 
     if (c.network.request_timeout_ms <= 0 || c.network.request_timeout_ms > 30000) {
         return fail("network.request_timeout_ms must be in 1..30000");
@@ -410,7 +414,9 @@ std::string to_json(const Config& c, int indent) {
           {"hide_cursor", c.hud.hide_cursor},
           {"font", c.hud.font},
           {"show_center_marker", c.hud.show_center_marker},
-          {"show_safe_area", c.hud.show_safe_area}}},
+          {"show_safe_area", c.hud.show_safe_area},
+          {"camera_feed", c.hud.camera_feed},
+          {"camera_feed_brightness", c.hud.camera_feed_brightness}}},
         {"network",
          {{"base_url", c.network.base_url},
           {"request_timeout_ms", c.network.request_timeout_ms},

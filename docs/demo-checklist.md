@@ -121,6 +121,15 @@ otherwise, run
 - [ ] `Enter` prints a fragment with the new `hud_safe_area`; `Escape` restores both the area and the mapping
 - [ ] On the VITURE, the HUD area can be fitted to the comfortably visible part of the display
 
+### Demonstration camera feed
+
+- [ ] `V` shows the greyscale feed behind the HUD with a "Camera feed on" notification; `V` again hides it ("Camera feed off"); `camera_feed_toggled` is logged
+- [ ] Rings sit on the printed tags in the feed; with `flip_x` the feed is mirrored consistently
+- [ ] Rings, labels, the panel and notifications stay readable over the feed at the default brightness; `hud.camera_feed_brightness` changes it
+- [ ] Unplugging or covering-and-stalling the camera hides the feed instead of freezing it
+- [ ] `--camera-feed` (or `hud.camera_feed: true`) starts with the feed on; `C` shows the dimmer calibration preview and leaving calibration restores the feed state
+- [ ] Sharing the VITURE display in a Zoom call shows the feed, rings and panel to remote viewers
+
 ### Real service (HTTPS)
 
 - [ ] Against the real HTTPS service, certificate and hostname verification succeed and the panels match the service data

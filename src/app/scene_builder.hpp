@@ -33,6 +33,8 @@ struct SceneInputs {
     bool frames_fresh = true; // A frame was processed within the last second.
     bool show_center_marker = true;
     bool show_safe_area = true;
+    bool camera_feed = false; // Demonstration feed behind the HUD (D-095).
+    double camera_feed_brightness = 0.8;
     double time_s = 0.0; // Animation clock (loading pulse).
     std::string camera_description;
     std::vector<SceneNotification> notifications;

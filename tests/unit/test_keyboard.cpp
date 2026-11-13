@@ -27,6 +27,7 @@ TEST_CASE("HUD bindings") {
     CHECK(is(t(Key::F5), InputAction::Refresh));
     CHECK(is(t(Key::C), InputAction::EnterCalibration));
     CHECK(is(t(Key::Q), InputAction::ExitApplication));
+    CHECK(is(t(Key::V), InputAction::ToggleCameraFeed));
     CHECK_FALSE(t(Key::Left));
 }
 
@@ -48,10 +49,12 @@ TEST_CASE("calibration bindings") {
     CHECK(is(t(Key::Enter), CalibrationAction::Accept));
     CHECK(is(t(Key::Escape), CalibrationAction::Cancel));
     CHECK_FALSE(t(Key::Q));
+    CHECK_FALSE(t(Key::V));
 }
 
 TEST_CASE("auto-repeat only drives continuous calibration adjustments") {
     CHECK_FALSE(translate_key({Key::Enter, false, true}, InputMode::Hud));
+    CHECK_FALSE(translate_key({Key::V, false, true}, InputMode::Hud));
     CHECK_FALSE(translate_key({Key::F, false, true}, InputMode::Calibration));
     CHECK_FALSE(translate_key({Key::Tab, false, true}, InputMode::Calibration));
     CHECK(is(translate_key({Key::Left, false, true}, InputMode::Calibration), CalibrationAction::OffsetLeft));

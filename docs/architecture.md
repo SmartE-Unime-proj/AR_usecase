@@ -210,6 +210,11 @@ in calibration mode. The scene shows the preview, the safe-area outline, the
 center marker, the rings and the readout, but no panel. `Tab` switches the
 `CalibrationSession` target between the mapping and the HUD safe area.
 
+In `AppMode::Hud`, `V` toggles the demonstration camera feed (D-095). While it
+is on and frames are fresh, `build_scene()` adds the same mapped preview
+behind the HUD at `hud.camera_feed_brightness`. `Application` uploads the
+preview texture only while calibration or the feed needs it.
+
 ## 6. Errors and failure handling
 
 - **Recoverable** operations return `std::expected<T, std::string>`: config

@@ -167,6 +167,10 @@ The camera feed shall not normally be displayed.
 
 A camera-preview mode may be used during configuration or calibration.
 
+For demonstrations shown to remote viewers, the operator may enable a
+greyscale camera feed behind the HUD. It is off by default and is drawn
+through the camera-to-HUD mapping, so rings sit on the tags in the image.
+
 ### 5.2 Window behavior
 
 The application shall open a borderless fullscreen SDL3 window.
@@ -646,6 +650,7 @@ Suggested bindings:
 | Enter or Space | `Activate` |
 | Escape or Backspace | `Back` |
 | R or F5 | `Refresh` |
+| V | `ToggleCameraFeed` (demonstration feed, section 5.1) |
 
 In calibration mode, arrow keys emit offset actions, Shift plus left/right emit
 scale actions, `F` toggles horizontal flip, `R` resets, Enter accepts, and
