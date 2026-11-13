@@ -23,6 +23,8 @@ TEST_CASE("defaults are valid and match the specification") {
     CHECK(c.mapping.safe_area == Rect{0.05, 0.05, 0.90, 0.90});
     CHECK(c.hud.show_center_marker);
     CHECK(c.hud.show_safe_area);
+    CHECK_FALSE(c.hud.camera_feed);
+    CHECK(c.hud.camera_feed_brightness == doctest::Approx(0.8));
     CHECK(c.network.health_interval_ms == 10000);
 }
 
@@ -130,6 +132,30 @@ TEST_CASE("command-line parsing errors") {
     REQUIRE(ok.has_value());
     CHECK(*ok->config_path == "x.json");
     CHECK(*ok->camera_fps == 30);
+}
+
+TEST_CASE("demonstration camera feed settings") {
+    Config c;
+    auto r = apply_json_config(c, R"({"hud": {"camera_feed": true, "camera_feed_brightness": 0.6}})");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    CHECK(c.hud.camera_feed);
+    CHECK(c.hud.camera_feed_brightness == doctest::Approx(0.6));
+    CHECK(validate(c).has_value());
+
+    c.hud.camera_feed_brightness = -0.1;
+    CHECK_FALSE(validate(c).has_value());
+    c.hud.camera_feed_brightness = 1.1;
+    CHECK_FALSE(validate(c).has_value());
+
+    Config d;
+    std::array<std::string_view, 1> args{"--camera-feed"};
+    auto cli = parse_cli(args);
+    REQUIRE(cli.has_value());
+    apply_cli_overrides(d, *cli);
+    CHECK(d.hud.camera_feed);
+    std::array<std::string_view, 1> bad{"--camera-feed=yes"};
+    CHECK_FALSE(parse_cli(bad).has_value());
 }
 
 TEST_CASE("network configuration and transport policy") {

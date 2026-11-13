@@ -82,7 +82,8 @@ void log_mapping(std::string_view event, const MappingConfig& m) {
 Application::Application(Config config, ApplicationOptions options)
     : config_(std::move(config)), options_(std::move(options)), tracker_(tracker_config(config_)),
       selection_(selection_config(config_)), directory_(DirectoryConfig{}, !options_.token.empty()),
-      health_(HealthConfig{Millis{config_.network.health_interval_ms}}), mapping_(config_.mapping) {
+      health_(HealthConfig{Millis{config_.network.health_interval_ms}}), mapping_(config_.mapping),
+      camera_feed_(config_.hud.camera_feed) {
     input_adapters_.push_back(&keyboard_);
 }
 
@@ -202,7 +203,9 @@ bool Application::initialize() {
 }
 
 int Application::run() {
-    log::info("app", "startup", {{"site_id", config_.site_id}, {"camera", config_.camera.device}});
+    log::info(
+        "app", "startup",
+        {{"site_id", config_.site_id}, {"camera", config_.camera.device}, {"camera_feed", camera_feed_}});
     if (!initialize()) {
         return 1;
     }
@@ -279,6 +282,12 @@ void Application::handle_hud_action(InputAction action, TimePoint now) {
         break;
     case InputAction::EnterCalibration:
         enter_calibration(now);
+        break;
+    case InputAction::ToggleCameraFeed:
+        camera_feed_ = !camera_feed_;
+        frame_pending_preview_ = true;
+        log::info("hud", "camera_feed_toggled", {{"enabled", camera_feed_}});
+        notify(camera_feed_ ? "Camera feed on" : "Camera feed off", now);
         break;
     case InputAction::ExitApplication:
         quit_ = true;
@@ -614,7 +623,7 @@ void Application::render(TimePoint now) {
         return;
     }
 
-    if (mode_ == AppMode::Calibration && frame_pending_preview_ && !frame_.pixels.empty()) {
+    if ((mode_ == AppMode::Calibration || camera_feed_) && frame_pending_preview_ && !frame_.pixels.empty()) {
         renderer_->upload_preview(frame_, roi_px_);
         frame_pending_preview_ = false;
     }
@@ -633,6 +642,8 @@ void Application::render(TimePoint now) {
     in.frames_fresh = !fatal_error_ && now - last_frame_time_ <= 1s;
     in.show_center_marker = config_.hud.show_center_marker;
     in.show_safe_area = config_.hud.show_safe_area;
+    in.camera_feed = camera_feed_;
+    in.camera_feed_brightness = config_.hud.camera_feed_brightness;
     in.time_s = std::chrono::duration<double>(now - start_time_).count();
     for (const Track* t : in.tracks) {
         in.devices.emplace(t->id, directory_.view(t->id));

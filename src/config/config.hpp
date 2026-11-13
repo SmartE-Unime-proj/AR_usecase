@@ -55,6 +55,9 @@ struct HudConfig {
     // Orientation aids (D-067, D-068).
     bool show_center_marker = true;
     bool show_safe_area = true;
+    // Demonstration camera feed behind the HUD (D-095).
+    bool camera_feed = false;
+    double camera_feed_brightness = 0.8;
 };
 
 struct NetworkConfig {

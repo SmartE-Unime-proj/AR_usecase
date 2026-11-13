@@ -46,7 +46,9 @@
     "hide_cursor": true,
     "font": "",
     "show_center_marker": true,
-    "show_safe_area": true
+    "show_safe_area": true,
+    "camera_feed": false,
+    "camera_feed_brightness": 0.8
   },
 
   "network": {

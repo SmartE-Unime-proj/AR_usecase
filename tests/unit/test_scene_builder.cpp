@@ -281,3 +281,42 @@ TEST_CASE("calibration overlay names the adjustment target") {
     }
     CHECK(shows_area);
 }
+
+TEST_CASE("the demonstration camera feed is off by default") {
+    Fixture f;
+    CHECK_FALSE(f.build().preview);
+}
+
+TEST_CASE("the camera feed is drawn through the mapping at the configured brightness") {
+    Fixture f;
+    f.in.camera_feed = true;
+    f.in.camera_feed_brightness = 0.8;
+    f.in.mapping.scale = 0.5;
+    f.in.mapping.offset = {0.1, -0.05};
+    f.in.mapping.flip_x = true;
+    const ScenePreview p = required(f.build().preview);
+    const Vec2 a = map_to_hud({0.0, 0.0}, f.in.mapping);
+    const Vec2 b = map_to_hud({1.0, 1.0}, f.in.mapping);
+    CHECK(p.hud_rect.left == doctest::Approx(std::min(a.x, b.x)));
+    CHECK(p.hud_rect.top == doctest::Approx(std::min(a.y, b.y)));
+    CHECK(p.hud_rect.width == doctest::Approx(std::abs(b.x - a.x)));
+    CHECK(p.hud_rect.height == doctest::Approx(std::abs(b.y - a.y)));
+    CHECK(p.mirrored);
+    CHECK(p.brightness == doctest::Approx(0.8));
+}
+
+TEST_CASE("the camera feed is hidden while frames are stale") {
+    Fixture f;
+    f.in.camera_feed = true;
+    f.in.frames_fresh = false;
+    CHECK_FALSE(f.build().preview);
+}
+
+TEST_CASE("calibration keeps its dimmed preview regardless of the camera feed") {
+    Fixture f;
+    f.in.mode = AppMode::Calibration;
+    CHECK(required(f.build().preview).brightness == doctest::Approx(0.55));
+    f.in.camera_feed = true;
+    f.in.camera_feed_brightness = 1.0;
+    CHECK(required(f.build().preview).brightness == doctest::Approx(0.55));
+}

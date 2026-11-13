@@ -103,6 +103,10 @@ std::expected<CliOptions, std::string> parse_cli(std::span<const std::string_vie
             if (auto r = no_value(); !r)
                 return std::unexpected(r.error());
             o.calibrate = true;
+        } else if (arg == "--camera-feed") {
+            if (auto r = no_value(); !r)
+                return std::unexpected(r.error());
+            o.camera_feed = true;
         } else if (arg == "--require-auth") {
             if (auto r = no_value(); !r)
                 return std::unexpected(r.error());
@@ -145,6 +149,8 @@ void apply_cli_overrides(Config& c, const CliOptions& o) {
         c.network.base_url = *o.base_url;
     if (o.dev_network)
         c.network.development_mode = true;
+    if (o.camera_feed)
+        c.hud.camera_feed = true;
 }
 
 std::string cli_usage(std::string_view program) {
@@ -158,6 +164,7 @@ Options:
       --camera-fps N       Requested capture frame rate
       --site ID            Site identifier used to scope marker identities
       --calibrate          Start in calibration mode
+      --camera-feed        Start with the demonstration camera feed shown (V toggles)
       --windowed           Open a normal window instead of fullscreen
       --fullscreen         Force borderless fullscreen
       --log-level LEVEL    debug, info, warn, or error

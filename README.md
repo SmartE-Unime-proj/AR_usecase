@@ -77,6 +77,7 @@ BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 | R / F5 | Refresh selected device | Reset (R) |
 | F | | Toggle horizontal flip |
 | C | Enter calibration | |
+| V | Toggle the demonstration camera feed | |
 | Q | Quit | |
 
 Until phase 3, item navigation and Activate have nothing to act on.

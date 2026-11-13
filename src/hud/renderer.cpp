@@ -333,7 +333,7 @@ struct Renderer::Impl {
             return;
         Vec2 tl = px({p.hud_rect.left, p.hud_rect.top});
         textured_quad(preview_texture, tl.x, tl.y, p.hud_rect.width * width, p.hud_rect.height * height,
-                      {0.55f, 0.55f, 0.55f, 1.0f}, true, p.mirrored);
+                      {p.brightness, p.brightness, p.brightness, 1.0f}, true, p.mirrored);
     }
 
     void draw_safe_area(const Scene& s) {

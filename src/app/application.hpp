@@ -94,6 +94,7 @@ private:
     Rect roi_px_;
     std::string camera_description_;
     bool frame_pending_preview_ = false;
+    bool camera_feed_ = false; // Demonstration feed (D-095); toggled with V.
     TimePoint last_frame_time_{};
     bool capacity_exceeded_ = false;
     std::unordered_map<int, TimePoint> low_confidence_logged_;

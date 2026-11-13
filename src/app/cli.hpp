@@ -24,6 +24,7 @@ struct CliOptions {
     std::optional<std::string> base_url;
     bool dev_network = false;
     bool calibrate = false;
+    bool camera_feed = false;
     bool require_auth = false;
 
     // Diagnostics that exit without opening the HUD.

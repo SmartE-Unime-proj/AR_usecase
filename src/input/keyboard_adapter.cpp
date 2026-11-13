@@ -16,6 +16,8 @@ const char* to_string(InputAction action) {
         return "refresh";
     case InputAction::EnterCalibration:
         return "enter_calibration";
+    case InputAction::ToggleCameraFeed:
+        return "toggle_camera_feed";
     case InputAction::ExitApplication:
         return "exit_application";
     }
@@ -79,6 +81,8 @@ std::optional<InputEvent> translate_hud(const KeyPress& p) {
         return InputAction::Refresh;
     case Key::C:
         return InputAction::EnterCalibration;
+    case Key::V:
+        return InputAction::ToggleCameraFeed;
     case Key::Q:
         return InputAction::ExitApplication;
     default:

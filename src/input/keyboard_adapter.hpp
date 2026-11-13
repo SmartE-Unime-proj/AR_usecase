@@ -25,6 +25,7 @@ enum class Key {
     F,
     C,
     Q,
+    V,
 };
 
 struct KeyPress {

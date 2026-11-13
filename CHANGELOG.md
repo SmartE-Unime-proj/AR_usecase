@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Demonstration camera feed for screen sharing: `V` toggles a greyscale
+  camera image behind the HUD, drawn through the mapping so rings sit on
+  the tags. It is off by default; `hud.camera_feed` or `--camera-feed`
+  starts with it on, and `hud.camera_feed_brightness` (default 0.8) sets
+  its brightness. The feed is hidden when camera frames stop arriving.
 - HUD orientation and status aids:
   - A status dot at the top left of the safe area. It pulses while camera
     frames are being processed, and its color shows the device service state:

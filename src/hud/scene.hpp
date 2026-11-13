@@ -51,9 +51,12 @@ struct SceneNotification {
     Color color;
 };
 
+// Greyscale camera image: always in calibration, and in the HUD while the
+// demonstration camera feed is on (D-095).
 struct ScenePreview {
-    Rect hud_rect;         // Where the detection ROI appears in HUD space.
-    bool mirrored = false; // Horizontal flip.
+    Rect hud_rect;            // Where the detection ROI appears in HUD space.
+    bool mirrored = false;    // Horizontal flip.
+    float brightness = 0.55f; // Tint factor; calibration keeps it dim.
 };
 
 // Liveness and server indicator at the top-left of the safe area (D-066).

@@ -55,6 +55,8 @@ complete file.
 | `hud.font` | `""` | Font file path. Empty searches Fira Sans, Source Sans 3, Liberation Sans, DejaVu Sans and Noto Sans |
 | `hud.show_center_marker` | true | Faint crosshair at the mapped camera-frame center, the point selection measures from. Hidden when it falls outside the safe area |
 | `hud.show_safe_area` | true | Corner brackets at the safe-area corners in the normal HUD. Calibration always draws the full outline |
+| `hud.camera_feed` | false | Starts with the greyscale demonstration camera feed shown behind the HUD (D-095). `V` toggles it at runtime. Also `--camera-feed` |
+| `hud.camera_feed_brightness` | 0.8 | Brightness of the demonstration feed, 0..1. The calibration preview always uses 0.55 |
 | `network.base_url` | `https://example.invalid` | Device service base URL, `scheme://host[:port][/path]`. Also `--base-url`. See [the API](api.md) |
 | `network.request_timeout_ms` | 3000 | Total time per request, 1..30000 |
 | `network.health_interval_ms` | 10000 | Period of the `GET /health` probe that colors the status dot, 1000..600000. No probes are sent without a token or after a `401` |
@@ -69,7 +71,7 @@ complete file.
 
 ```text
 beasttagxr [--config PATH] [--camera DEV] [--camera-size WxH] [--camera-fps N]
-           [--site ID] [--calibrate] [--windowed|--fullscreen]
+           [--site ID] [--calibrate] [--camera-feed] [--windowed|--fullscreen]
            [--base-url URL] [--dev-network] [--log-level LEVEL] [--require-auth]
 beasttagxr --list-formats [--camera DEV]
 beasttagxr --print-config [--config PATH] [...]

@@ -14,17 +14,20 @@ std::string format(const char* fmt, auto... args) {
     return buf;
 }
 
+// Shows the detection region through the same mapping as the rings, so a
+// well-calibrated ring sits on the tag in the preview.
+ScenePreview mapped_roi_preview(const MappingConfig& m, float brightness) {
+    Vec2 a = map_to_hud({0.0, 0.0}, m);
+    Vec2 b = map_to_hud({1.0, 1.0}, m);
+    return {Rect{std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x), std::abs(b.y - a.y)}, m.flip_x,
+            brightness};
+}
+
 void add_calibration_overlay(const SceneInputs& in, Scene& s) {
     const MappingConfig& m = in.mapping;
     const bool area = in.calibration_target == CalibrationTarget::SafeArea;
     s.safe_area_style = SafeAreaStyle::Outline;
-
-    // Show the detection region through the same mapping as the rings, so a
-    // well-calibrated ring sits on the tag in the preview.
-    Vec2 a = map_to_hud({0.0, 0.0}, m);
-    Vec2 b = map_to_hud({1.0, 1.0}, m);
-    s.preview = ScenePreview{
-        Rect{std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x), std::abs(b.y - a.y)}, m.flip_x};
+    s.preview = mapped_roi_preview(m, ScenePreview{}.brightness);
 
     s.info_lines.push_back(std::string("CALIBRATION [") + (area ? "HUD area" : "mapping") +
                            "]  -  nominal distance " + format("%.1f m", m.nominal_distance_m));
@@ -221,6 +224,10 @@ Scene build_scene(const SceneInputs& in) {
     if (calibrating) {
         add_calibration_overlay(in, s);
         return s;
+    }
+    // A frozen image would misrepresent the scene, so a stalled camera hides it.
+    if (in.camera_feed && in.frames_fresh) {
+        s.preview = mapped_roi_preview(in.mapping, static_cast<float>(in.camera_feed_brightness));
     }
 
     // A panel needs data or an explicit failure: loading markers get none,
