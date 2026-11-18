@@ -61,6 +61,16 @@ owner's confirmation).
 *Decision:* `meson.build` uses an installed cpr if Meson finds one (pkg-config or CMake). Otherwise it builds `subprojects/cpr.wrap` (1.14.2, SHA-256 pinned) as a static library through `cmake.subproject`, with `CPR_USE_SYSTEM_CURL=ON` (no bundled curl download), `CPR_CURL_NOSIGNAL=ON`, tests off and warnings silenced. `HttpClient` uses a `cpr::Session` for headers, timeouts, redirects (off), TLS options (TLS 1.2 or newer, peer and host verification), a size-limited write callback and a cancellation progress callback. Hardening that cpr does not expose (`CURLOPT_PROTOCOLS_STR`, `CURLOPT_MAXFILESIZE_LARGE`, `CURLOPT_NOPROXY` for loopback, `CURLOPT_NOSIGNAL`) is set on the session's curl handle, so the app also links libcurl directly (>= 7.85).
 *Consequences:* The first `meson setup` downloads the cpr tarball, as for AprilTag. No cpr or curl types leave `http_client.cpp`. Behaviour is identical to D-013; the same mock, TLS, redirect and size-limit checks were repeated against the cpr build.
 
+### D-096 — VITURE SDK (libglasses) as an optional pkg-config dependency (2026-11-18, Accepted)
+*Context:* Spec 9.3 plans glasses buttons for phase 4. With the Beast connected, no button press appeared on any `hidraw` node (`35ca:1201` interface 5 and the microphone's `35ca:1102` interfaces 3 and 4); their report descriptors are vendor-defined, so the kernel creates no evdev node either. Presses are therefore only visible through VITURE's proprietary SDK, which is not packaged in Gentoo. The owner approved it as an optional dependency (D-005).
+*Decision:*
+- The SDK is never committed. `scripts/install-viture-sdk.bb` extracts the public headers and `x86_64/libglasses.so` from the official Linux zip into a local prefix (default `~/.local/opt/viture-sdk`) and writes `viture-glasses.pc` (`-I<prefix>/include/viture`, `-lglasses` with an rpath, because the library has no versioned SONAME and lives outside the loader path).
+- The bundled OpenCV 4.2, libusb and `libcarina_vio.so` are skipped. They serve only Carina (Luma Ultra) tracking and would shadow system libraries. `libglasses.so` itself needs only libudev and the C++ runtime.
+- The `viture_sdk` feature option (`auto`) finds it with `dependency('viture-glasses', version: '>= 2.4.0')` as a system include, so warnings from its headers stay out of our build.
+- For now it builds only `viture_probe` (`tools/viture_probe.cpp`, not installed), a read-only development tool that prints every SDK state callback. It is the experiment for whether presses surface as brightness, volume or display-mode changes before a phase 4 adapter is designed.
+- The SDK's camera API (MJPEG, fixed 1920x1080@30) is not used. V4L2 YUV422 capture stays (spec 14).
+*Consequences:* Builds without the SDK are unchanged. A future SDK-backed `InputAdapter` must keep SDK types inside its `.cpp` (D-020) and hand events from the SDK's callback thread to the main loop through a bounded queue. The SDK opened the glasses as an ordinary user in the `usb` group, without a udev rule for `hidraw`.
+
 ## Architecture
 
 ### D-020 — Third-party types stay out of public headers (2026-11-10, Accepted)

@@ -148,6 +148,27 @@ else
 endif
 
 # ---------------------------------------------------------------------------
+# VITURE glasses SDK (libglasses): a proprietary binary that is not packaged.
+# scripts/install-viture-sdk.bb installs it into a local prefix together with
+# viture-glasses.pc (D-096). include_type 'system' keeps warnings from its
+# headers out of our build.
+# ---------------------------------------------------------------------------
+viture_dep = dependency(
+  'viture-glasses',
+  version: '>= 2.4.0',
+  required: get_option('viture_sdk'),
+  include_type: 'system',
+)
+if viture_dep.found()
+  executable(
+    'viture_probe',
+    files('tools/viture_probe.cpp'),
+    dependencies: [viture_dep],
+    install: false,
+  )
+endif
+
+# ---------------------------------------------------------------------------
 # Unit tests
 # ---------------------------------------------------------------------------
 doctest_dep = dependency('doctest', required: get_option('tests'))

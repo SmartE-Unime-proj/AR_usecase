@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional VITURE SDK support for development (D-096):
+  `scripts/install-viture-sdk.bb --zip <sdk.zip>` installs the headers and
+  `libglasses.so` into a local prefix with a `viture-glasses.pc`, and the
+  `viture_sdk` Meson option (`auto`) then builds `viture_probe`, which prints
+  the glasses' state changes (brightness, volume, display mode, ...) as
+  buttons are pressed.
 - Demonstration camera feed for screen sharing: `V` toggles a greyscale
   camera image behind the HUD, drawn through the mapping so rings sit on
   the tags. It is off by default; `hud.camera_feed` or `--camera-feed`

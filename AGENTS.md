@@ -57,6 +57,7 @@ build/beasttagxr --list-formats --camera /dev/video0
 build/beasttagxr --print-config --config config/beasttagxr.example.json
 scripts/make-tag-sheet.bb --ids 0-11 --size 50 --site building-a --output tags.pdf
 scripts/mock-service.bb --port 8765          # mock device service (docs/api.md 9)
+scripts/install-viture-sdk.bb --zip ../VITURE_XR_Glasses_SDK_for_Linux_x86_64.zip   # optional SDK (D-096); then -Dviture_sdk=enabled
 BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 ```
 

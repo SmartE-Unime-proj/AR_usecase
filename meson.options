@@ -2,3 +2,5 @@ option('hud', type: 'feature', value: 'auto',
        description: 'Build the beasttagxr application (requires SDL3, SDL3_ttf, libepoxy)')
 option('tests', type: 'feature', value: 'auto',
        description: 'Build unit tests (requires doctest)')
+option('viture_sdk', type: 'feature', value: 'auto',
+       description: 'Build VITURE SDK tools (requires viture-glasses.pc, see scripts/install-viture-sdk.bb)')

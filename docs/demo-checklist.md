@@ -136,6 +136,13 @@ otherwise, run
 - [ ] The real service answers `GET /health`; the dot is green
 - [ ] A redirecting endpoint is reported as "Redirect rejected" and is not followed
 
+### VITURE SDK probe (optional, D-096)
+
+- [ ] `scripts/install-viture-sdk.bb --zip <sdk.zip>` installs into `~/.local/opt/viture-sdk`, and `-Dviture_sdk=enabled` builds `viture_probe` with Clang and GCC
+- [ ] `build/viture_probe` names the glasses (Beast, product `0x1201`) and prints the current brightness and volume as an ordinary user
+- [ ] Each glasses button is pressed (short and long); record which ones print a `state` line, with its id and values
+- [ ] Ctrl+C stops the probe cleanly, and unplugging the glasses while it runs does not crash it
+
 ## Phase 3: mock actions
 
 Added when that phase is implemented.

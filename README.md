@@ -36,6 +36,16 @@ way: an installed copy is used if Meson finds one; otherwise the pinned release
 (1.14.2, see `subprojects/cpr.wrap`) is built against the system libcurl
 (`net-misc/curl` with TLS support).
 
+The VITURE glasses SDK is optional and proprietary, so it is not in the
+repository. To build the SDK tools, install it from the official zip and
+point Meson at the generated `viture-glasses.pc`:
+
+```sh
+scripts/install-viture-sdk.bb --zip ../VITURE_XR_Glasses_SDK_for_Linux_x86_64.zip
+meson configure build --pkg-config-path=$HOME/.local/opt/viture-sdk/lib/pkgconfig -Dviture_sdk=enabled
+build/viture_probe                 # prints state changes as the glasses' buttons are pressed
+```
+
 ## Build
 
 ```sh

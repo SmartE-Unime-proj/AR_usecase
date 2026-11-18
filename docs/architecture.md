@@ -62,7 +62,8 @@ Every decision it delegates goes to the core.
 | `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
-| `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service) | babashka, rsvg-convert |
+| `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service), `install-viture-sdk.bb` (local VITURE SDK prefix, D-096) | babashka, rsvg-convert |
+| `tools/` | `viture_probe` (prints VITURE SDK state callbacks), built only with the `viture_sdk` option | VITURE SDK (`libglasses`) |
 
 **Boundary rule.** No public header exposes SDL, V4L2, AprilTag, cpr, curl or
 nlohmann types. Shell classes use a private `Impl` (pimpl) or opaque fields, so their
@@ -272,6 +273,6 @@ and authentication rejection. All logging happens on the main thread.
 | Future work | Where it plugs in |
 |---|---|
 | Phase 3 actions | `Device::actions` is already parsed and validated. Add menu state in the core (highlighted action), `Activate` handling in `Application`, a `POST` in `HttpClient`, an `InvokeAction` request kind in `api_protocol`, and the action endpoint to the mock service |
-| Phase 4 glasses buttons | A new `InputAdapter` implementation registered in `Application::input_adapters_` |
+| Phase 4 glasses buttons | A new `InputAdapter` implementation registered in `Application::input_adapters_`. Buttons are visible only through the VITURE SDK's state callbacks (D-096), which run on an SDK thread |
 | Pose estimation | A new adapter step after `detect()` using the `Observation` corners. The mapping stays in `hud/mapping` |
 | Additional tag families | `kFamilies` in `apriltag_detector.cpp` |
