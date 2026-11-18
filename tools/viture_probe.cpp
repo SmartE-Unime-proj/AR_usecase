@@ -14,6 +14,7 @@
 #include <charconv>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -96,9 +97,76 @@ std::optional<int> find_glasses_product_id() {
     return std::nullopt;
 }
 
+struct Options {
+    bool sdk_debug = false;
+    std::optional<int> native_mode;
+};
+
+std::optional<Options> parse_options(int argc, char** argv) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg{argv[i]};
+        if (arg == "--sdk-debug") {
+            options.sdk_debug = true;
+        } else if (arg == "--native-mode" && i + 1 < argc &&
+                   (std::string_view{argv[i + 1]} == "0" || std::string_view{argv[i + 1]} == "1")) {
+            options.native_mode = argv[++i][0] - '0';
+        } else {
+            std::println(stderr, "usage: viture_probe [--sdk-debug] [--native-mode 0|1]");
+            return std::nullopt;
+        }
+    }
+    return options;
+}
+
+// Values read back from the device. Polling them shows whether a button
+// changed the device state even when no callback arrives.
+struct Snapshot {
+    int brightness = 0;
+    int volume = 0;
+    int native_mode = 0;
+    int native_dof = 0;
+    int display_mode = 0;
+    int wear = 0;
+    int display_distance = 0;
+    int display_size = 0;
+
+    bool operator==(const Snapshot&) const = default;
+};
+
+Snapshot read_snapshot(XRDeviceProviderHandle handle) {
+    Snapshot snapshot;
+    snapshot.brightness = xr_device_provider_get_brightness_level(handle);
+    snapshot.volume = xr_device_provider_get_volume_level(handle);
+    snapshot.native_mode = xr_device_provider_native_get_mode(handle);
+    snapshot.native_dof = xr_device_provider_native_get_dof(handle);
+    // The two display-mode tables are valid only in their own mode.
+    snapshot.display_mode = snapshot.native_mode == 1 ? xr_device_provider_native_get_display_mode(handle)
+                                                      : xr_device_provider_get_display_mode(handle);
+    std::uint8_t wear = 0;
+    const int rc = xr_device_provider_get_wear_status(handle, &wear);
+    snapshot.wear = rc == VITURE_GLASSES_SUCCESS ? wear : rc;
+    snapshot.display_distance = xr_device_provider_native_get_display_distance(handle);
+    snapshot.display_size = xr_device_provider_native_get_display_size(handle);
+    return snapshot;
+}
+
+void print_snapshot(std::string_view label, const Snapshot& s) {
+    const std::scoped_lock lock{g_print_mutex};
+    std::println(
+        "{:9.3f} {} brightness={} volume={} native_mode={} native_dof={} display_mode=0x{:02x} wear={} "
+        "distance={} size={}",
+        seconds_since_start(), label, s.brightness, s.volume, s.native_mode, s.native_dof,
+        static_cast<unsigned>(s.display_mode) & 0xffU, s.wear, s.display_distance, s.display_size);
+    std::fflush(stdout);
+}
+
 int run(int argc, char** argv) {
-    const bool sdk_debug = argc > 1 && std::string_view{argv[1]} == "--sdk-debug";
-    xr_device_provider_set_log_level(sdk_debug ? LOG_LEVEL_DEBUG : LOG_LEVEL_ERROR);
+    const auto options = parse_options(argc, argv);
+    if (!options) {
+        return 2;
+    }
+    xr_device_provider_set_log_level(options->sdk_debug ? LOG_LEVEL_DEBUG : LOG_LEVEL_ERROR);
     xr_device_provider_set_log_hook(on_log);
     std::println("libglasses {} (headers {})", GetVersionString(), VITURE_VERSION_STRING);
 
@@ -115,7 +183,7 @@ int run(int argc, char** argv) {
 
     XRDeviceProviderHandle handle = xr_device_provider_create(*pid);
     if (handle == nullptr) {
-        std::println(stderr, "xr_device_provider_create failed (hidraw permissions?)");
+        std::println(stderr, "xr_device_provider_create failed (USB permissions?)");
         return 1;
     }
     std::println("device type {}", xr_device_provider_get_device_type(handle));
@@ -138,20 +206,44 @@ int run(int argc, char** argv) {
         return 1;
     }
 
+    char firmware[128] = {};
+    int firmware_length = sizeof firmware;
+    rc = xr_device_provider_get_glasses_version(handle, firmware, &firmware_length);
+    if (rc == VITURE_GLASSES_SUCCESS) {
+        std::println("firmware {}", std::string_view{firmware, static_cast<std::size_t>(firmware_length)});
+    } else {
+        std::println("firmware unknown ({})", rc);
+    }
+
+    Snapshot last = read_snapshot(handle);
+    print_snapshot("initial", last);
+    // --native-mode is the only setting the probe changes; it is restored on exit.
+    const int original_native_mode = last.native_mode;
+    if (options->native_mode && *options->native_mode != original_native_mode) {
+        rc = xr_device_provider_native_set_mode(handle, *options->native_mode);
+        std::println("native_set_mode({}) = {}", *options->native_mode, rc);
+    }
     {
         const std::scoped_lock lock{g_print_mutex};
-        std::println("brightness {}, volume {}", xr_device_provider_get_brightness_level(handle),
-                     xr_device_provider_get_volume_level(handle));
-        std::println("listening for state changes; press the glasses' buttons, Ctrl+C to stop");
+        std::println("listening for callbacks and polling every 250 ms; press the buttons, Ctrl+C to stop");
         std::fflush(stdout);
     }
 
     std::signal(SIGINT, [](int) { g_stop = true; });
     std::signal(SIGTERM, [](int) { g_stop = true; });
     while (!g_stop) {
-        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        std::this_thread::sleep_for(std::chrono::milliseconds{250});
+        const Snapshot now = read_snapshot(handle);
+        if (now != last) {
+            print_snapshot("poll", now);
+            last = now;
+        }
     }
 
+    if (options->native_mode && *options->native_mode != original_native_mode) {
+        rc = xr_device_provider_native_set_mode(handle, original_native_mode);
+        std::println("restored native_set_mode({}) = {}", original_native_mode, rc);
+    }
     xr_device_provider_stop(handle);
     xr_device_provider_shutdown(handle);
     xr_device_provider_destroy(handle);

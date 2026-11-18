@@ -140,7 +140,8 @@ otherwise, run
 
 - [ ] `scripts/install-viture-sdk.bb --zip <sdk.zip>` installs into `~/.local/opt/viture-sdk`, and `-Dviture_sdk=enabled` builds `viture_probe` with Clang and GCC
 - [ ] `build/viture_probe` names the glasses (Beast, product `0x1201`) and prints the current brightness and volume as an ordinary user
-- [ ] Each glasses button is pressed (short and long); record which ones print a `state` line, with its id and values
+- [ ] Each glasses button is pressed (short and long), once as found and once with `--native-mode 0` and `--native-mode 1`; record which ones print a `state` line (callback) or only a `poll` line (value changed without a callback), and the firmware version
+- [ ] Putting the glasses on and taking them off prints a `wear_status` callback
 - [ ] Ctrl+C stops the probe cleanly, and unplugging the glasses while it runs does not crash it
 
 ## Phase 3: mock actions
