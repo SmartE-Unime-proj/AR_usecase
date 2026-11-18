@@ -11,9 +11,9 @@ V4L2 camera, detects AprilTags (`tag36h11`), confirms and tracks them, and
 draws status-colored rings at their approximate direction on a borderless
 fullscreen SDL3/OpenGL window. The tag closest to the frame center is
 selected, and after a one-second dwell a top-center panel opens. Later
-phases add authenticated REST device data (phase 2), typed parameterless
-mock actions (phase 3) and the glasses' HID buttons (phase 4). This is a 2D
-HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
+phases add authenticated REST device data (phase 2) and typed parameterless
+mock actions (phase 3). Input is keyboard only: the glasses' buttons report
+nothing to the host (D-096). This is a 2D HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
 
 **Current status: phase 2 complete** (see `CHANGELOG.md`). Phase 3 is next.
 
@@ -71,7 +71,7 @@ clang-tidy must report no new warnings.
   `btxr_core` (see `core_sources` in `meson.build`). It is pure, never does
   I/O, and takes the current time as a `TimePoint now` parameter. It never
   calls `Clock::now()` itself. Adapters (V4L2, AprilTag, SDL, OpenGL,
-  SDL_ttf, cpr, future HID) stay thin and translate to project types at the
+  SDL_ttf, cpr) stay thin and translate to project types at the
   boundary.
 - **No third-party types in public headers** (D-020, spec 15.2). Use pimpl
   or opaque fields. nlohmann/json is used only in `src/config/config.cpp`

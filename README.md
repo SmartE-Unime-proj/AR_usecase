@@ -15,8 +15,9 @@ hysteresis, dwell feedback, and structured JSON logging. Phase 2 adds the
 [device service API](docs/api.md), JWT bearer authentication from the
 environment, marker resolution and device lookup on a network worker thread,
 typed schema validation, an in-memory cache, and read-only device panels with
-loading and unavailable states. Actions (phase 3) and glasses buttons
-(phase 4) come later.
+loading and unavailable states. Actions (phase 3) come later. The glasses'
+buttons report nothing to the host, so input is keyboard only
+([D-096](docs/decisions.md)).
 
 ## Dependencies (Gentoo)
 
@@ -117,7 +118,7 @@ src/app          lifecycle, main loop, CLI, scene composition
 src/capture      V4L2 YUV422 capture -> luminance frames
 src/detection    AprilTag adapter, temporal confirmation/tracking, selection
 src/hud          SDL3 window, OpenGL renderer, SDL_ttf text, mapping, calibration
-src/input        input action model, keyboard adapter (HID adapter later)
+src/input        input action model, keyboard adapter
 src/model        scoped marker identity, observations, shared types
 src/config       JSON parsing, validation, defaults
 src/diagnostics  JSON Lines logging

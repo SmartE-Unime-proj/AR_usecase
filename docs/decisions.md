@@ -138,6 +138,14 @@ owner's confirmation).
 ### D-053 — Refresh in phase 2 (2026-11-10, Accepted)
 *Decision:* `Refresh` acts on the selected marker, whether or not its panel is open. It fetches the device again or, if the binding failed, resolves the binding again. A transient notification confirms it. `NextItem`, `PreviousItem` and `Activate` still do nothing until phase 3.
 
+### D-096 — Glasses buttons dropped as an input source (2026-11-18, Accepted)
+*Context:* Phase 4 (spec 9.3, 22.4) planned to map the VITURE Beast's buttons to `InputEvent`s. We tested this with the Beast on firmware `20.0.01.024_20260521`:
+- **HID.** The glasses (`35ca:1201`, interface 5) and the microphone (`35ca:1102`, interfaces 3 and 4) expose only vendor-defined HID reports (usage page `0xFF00`, or Consumer page usage `0x00`, as 64-byte blobs). The kernel therefore creates no `/dev/input/event*` node for them. Reading `/dev/hidraw1`–`3` and running `usbhid-dump` showed nothing while buttons were pressed. The only related evdev node belongs to the UVC camera (`0c45:6368`) and declares only `KEY_CAMERA`.
+- **Vendor SDK.** VITURE's SDK 2.4.2 (`libglasses`) documents state callbacks for changes made with the buttons (brightness, volume, display mode, wear status and others). No callback fired, in native or bypass mode, with or without the IMU stream open. The SDK's debug log showed no device-initiated message at all after start-up.
+- **Polling.** Only polling the SDK getters showed the button-driven changes (brightness, volume, wear status). Turning those into input would use a side effect as a signal: each press really changes brightness or volume, the volume buttons stop at their limits, and the delay depends on the polling interval.
+*Decision:* The owner decided not to use the glasses' buttons as an input source. Spec 9.3 and 22.4 are amended accordingly, and the keyboard stays the only input. The `InputAdapter` interface stays, because the keyboard implements it and any later input source would plug in there. The SDK is not added as a dependency.
+*Consequences:* There is no phase 4. The tools used for these tests (`scripts/install-viture-sdk.bb`, the optional `viture_sdk` Meson option and `tools/viture_probe.cpp`) are kept unmerged on branch `build/viture-sdk` (commit `566beac`), so the tests can be repeated after a firmware or SDK update. Reopening the question needs a new decision.
+
 ## Mapping, calibration and HUD
 
 ### D-060 — Calibration steps and reset semantics (2026-11-10, Accepted)

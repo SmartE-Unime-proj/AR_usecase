@@ -9,7 +9,7 @@ BeastTagXR is a lightweight native C++ application for VITURE Beast XR glasses. 
 3. Maps detected tag locations approximately onto a 2D HUD.
 4. Resolves tag identifiers to devices through an authenticated REST service.
 5. Displays device information and typed actions.
-6. Allows interaction through keyboard input and, in a later phase, the glasses’ HID buttons.
+6. Allows interaction through keyboard input.
 
 The VITURE display is treated as a standard video output. The application presents a borderless fullscreen window on that output while VITURE Smooth Follow keeps the display centered in the user’s field of view.
 
@@ -82,7 +82,7 @@ The initial prototype shall include:
 - One-second selection hysteresis
 - Dwell-based panel opening
 - Keyboard input
-- Common input abstraction for future glasses HID support
+- Common input abstraction (input adapters)
 - Authenticated HTTPS REST access
 - Static pre-issued JWT authentication
 - In-memory caching
@@ -103,7 +103,6 @@ those are required only for the completed prototype acceptance criteria.
 
 The following are deferred:
 
-- VITURE HID button integration
 - Persistent caching
 - Android support
 - Multiple expanded panels
@@ -635,7 +634,7 @@ using InputEvent = std::variant<InputAction, CalibrationAction>;
 
 The normal HUD handles `InputAction`; calibration mode handles
 `CalibrationAction`. An event inappropriate for the active mode is ignored. All
-adapters, including a future HID adapter, use `InputEvent`.
+adapters use `InputEvent`.
 
 ### 9.2 Keyboard
 
@@ -658,14 +657,16 @@ Escape cancels.
 
 Keyboard bindings are fixed in the prototype.
 
-### 9.3 VITURE HID buttons
+### 9.3 VITURE glasses buttons
 
-The architecture shall include an input-adapter interface for future VITURE HID support.
+The glasses' buttons are not an input source. Testing showed that they report
+nothing to the host: no Linux input device and no HID reports, and the vendor
+SDK delivers no notifications for them. They only change device settings such
+as brightness and volume (decision D-096).
 
-The initial prototype does not require a working HID implementation because the device behavior has not yet been tested.
-
-A future HID adapter shall translate device events into the same `InputEvent`
-values used by the keyboard.
+The architecture keeps an input-adapter interface. Any later input source
+shall translate its events into the same `InputEvent` values used by the
+keyboard.
 
 ---
 
@@ -1171,7 +1172,6 @@ src/
   input/
     input action model
     keyboard adapter
-    future HID adapter
 
   model/
     scoped marker identity
@@ -1598,14 +1598,10 @@ unavailable state.
 Phase 3 accepts no more than four actions per device and does not implement
 menu scrolling.
 
-### 22.4 Phase 4: Glasses buttons
+### 22.4 Phase 4: Glasses buttons (dropped)
 
-- Inspect HID descriptors
-- Determine Linux input exposure
-- Implement HID adapter
-- Map buttons to common input actions
-- Add reconnection handling
-- Retain keyboard fallback
+Investigated and dropped: the glasses' buttons report nothing to the host
+(section 9.3, decision D-096). The keyboard remains the only input.
 
 ### 22.5 Later: live updates
 
@@ -1653,7 +1649,7 @@ Mitigation:
 Mitigation:
 
 - Dwell cannot issue actions
-- Explicit button or keyboard activation
+- Explicit keyboard activation
 - Command actions use distinct styling
 - Prototype commands target a mock service
 - Parameterless actions only
@@ -1708,7 +1704,7 @@ The prototype deliberately favors:
 
 - Simplicity over precise registration
 - Bounded typed data over arbitrary JSON presentation
-- Explicit button activation over gesture-based commands
+- Explicit key activation over gesture-based commands
 - Low-latency newest-frame processing over processing every frame
 - Manual Wayland placement over compositor automation
 - Mock equipment actions over premature real machine control

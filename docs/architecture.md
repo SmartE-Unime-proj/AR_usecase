@@ -272,6 +272,6 @@ and authentication rejection. All logging happens on the main thread.
 | Future work | Where it plugs in |
 |---|---|
 | Phase 3 actions | `Device::actions` is already parsed and validated. Add menu state in the core (highlighted action), `Activate` handling in `Application`, a `POST` in `HttpClient`, an `InvokeAction` request kind in `api_protocol`, and the action endpoint to the mock service |
-| Phase 4 glasses buttons | A new `InputAdapter` implementation registered in `Application::input_adapters_` |
+| Other input sources | A new `InputAdapter` implementation registered in `Application::input_adapters_`. The glasses' buttons are not usable (D-096) |
 | Pose estimation | A new adapter step after `detect()` using the `Observation` corners. The mapping stays in `hud/mapping` |
 | Additional tag families | `kFamilies` in `apriltag_detector.cpp` |

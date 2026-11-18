@@ -106,6 +106,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Phase 4 (glasses buttons) is dropped: the VITURE Beast's buttons report
+  nothing to the host, so input stays keyboard only. Spec 9.3 and 22.4 are
+  amended (D-096).
 - The panel no longer shows phase 1 diagnostics (center distance, decision
   margin, camera position); it shows device data or the unavailable reason.
 - `network.maximum_response_bytes` is limited to 65536 and

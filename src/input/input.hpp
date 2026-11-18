@@ -40,7 +40,7 @@ using InputEvent = std::variant<InputAction, CalibrationAction>;
 // physical inputs that are shared between modes (for example arrow keys).
 enum class InputMode { Hud, Calibration };
 
-// Implemented by the keyboard adapter and by the future VITURE HID adapter.
+// Implemented by the keyboard adapter; any other input source plugs in here.
 class InputAdapter {
 public:
     virtual ~InputAdapter() = default;
