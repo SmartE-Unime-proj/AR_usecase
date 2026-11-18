@@ -10,6 +10,10 @@
 #include <viture_protocol_public.h>
 #include <viture_version.h>
 
+// viture_device.h uses uint64_t without including <stdint.h>; it relies on
+// viture_protocol_public.h above.
+#include <viture_device.h>
+
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -30,6 +34,7 @@ namespace {
 constexpr std::string_view kVitureVendorId = "35ca";
 
 std::atomic<bool> g_stop{false};
+std::atomic<unsigned> g_imu_samples{0};
 std::mutex g_print_mutex;
 
 std::string_view state_name(int id) {
@@ -67,6 +72,11 @@ void on_state(int id, int value) {
     std::fflush(stdout);
 }
 
+// Runs on the SDK's IMU read thread; only counted, never printed.
+void on_imu_raw(float* /*data*/, std::uint64_t /*timestamp*/, std::uint64_t /*vsync*/) {
+    g_imu_samples.fetch_add(1, std::memory_order_relaxed);
+}
+
 void on_log(int level, const char* tag, const char* message) {
     const std::scoped_lock lock{g_print_mutex};
     std::println(stderr, "{:9.3f} sdk[{}] {}: {}", seconds_since_start(), level, tag != nullptr ? tag : "",
@@ -99,6 +109,8 @@ std::optional<int> find_glasses_product_id() {
 
 struct Options {
     bool sdk_debug = false;
+    bool poll = true;
+    bool open_imu = false;
     std::optional<int> native_mode;
 };
 
@@ -108,11 +120,16 @@ std::optional<Options> parse_options(int argc, char** argv) {
         const std::string_view arg{argv[i]};
         if (arg == "--sdk-debug") {
             options.sdk_debug = true;
+        } else if (arg == "--no-poll") {
+            options.poll = false;
+        } else if (arg == "--open-imu") {
+            options.open_imu = true;
         } else if (arg == "--native-mode" && i + 1 < argc &&
                    (std::string_view{argv[i + 1]} == "0" || std::string_view{argv[i + 1]} == "1")) {
             options.native_mode = argv[++i][0] - '0';
         } else {
-            std::println(stderr, "usage: viture_probe [--sdk-debug] [--native-mode 0|1]");
+            std::println(stderr,
+                         "usage: viture_probe [--sdk-debug] [--no-poll] [--open-imu] [--native-mode 0|1]");
             return std::nullopt;
         }
     }
@@ -198,6 +215,11 @@ int run(int argc, char** argv) {
     if (rc != VITURE_GLASSES_SUCCESS) {
         std::println(stderr, "xr_device_provider_register_state_callback failed: {}", rc);
     }
+    if (options->open_imu) {
+        // Callbacks are documented as running on the IMU read thread, so
+        // state notifications may need an open IMU stream.
+        xr_device_provider_register_imu_raw_callback(handle, on_imu_raw);
+    }
     rc = xr_device_provider_start(handle);
     if (rc != VITURE_GLASSES_SUCCESS) {
         std::println(stderr, "xr_device_provider_start failed: {}", rc);
@@ -223,6 +245,10 @@ int run(int argc, char** argv) {
         rc = xr_device_provider_native_set_mode(handle, *options->native_mode);
         std::println("native_set_mode({}) = {}", *options->native_mode, rc);
     }
+    if (options->open_imu) {
+        rc = xr_device_provider_open_imu(handle, VITURE_IMU_MODE_RAW, VITURE_IMU_FREQUENCY_LOW);
+        std::println("open_imu(raw, 60 Hz) = {}", rc);
+    }
     {
         const std::scoped_lock lock{g_print_mutex};
         std::println("listening for callbacks and polling every 250 ms; press the buttons, Ctrl+C to stop");
@@ -233,6 +259,9 @@ int run(int argc, char** argv) {
     std::signal(SIGTERM, [](int) { g_stop = true; });
     while (!g_stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds{250});
+        if (!options->poll) {
+            continue;
+        }
         const Snapshot now = read_snapshot(handle);
         if (now != last) {
             print_snapshot("poll", now);
@@ -240,6 +269,10 @@ int run(int argc, char** argv) {
         }
     }
 
+    if (options->open_imu) {
+        rc = xr_device_provider_close_imu(handle, VITURE_IMU_MODE_RAW);
+        std::println("close_imu = {} after {} raw IMU samples", rc, g_imu_samples.load());
+    }
     if (options->native_mode && *options->native_mode != original_native_mode) {
         rc = xr_device_provider_native_set_mode(handle, original_native_mode);
         std::println("restored native_set_mode({}) = {}", original_native_mode, rc);

@@ -142,6 +142,7 @@ otherwise, run
 - [ ] `build/viture_probe` names the glasses (Beast, product `0x1201`) and prints the current brightness and volume as an ordinary user
 - [ ] Each glasses button is pressed (short and long), once as found and once with `--native-mode 0` and `--native-mode 1`; record which ones print a `state` line (callback) or only a `poll` line (value changed without a callback), and the firmware version
 - [ ] Putting the glasses on and taking them off prints a `wear_status` callback
+- [ ] If no callback arrives, `viture_probe --no-poll --open-imu --sdk-debug` while pressing buttons shows whether the glasses send any device-initiated message (any SDK log line between "listening" and Ctrl+C)
 - [ ] Ctrl+C stops the probe cleanly, and unplugging the glasses while it runs does not crash it
 
 ## Phase 3: mock actions
