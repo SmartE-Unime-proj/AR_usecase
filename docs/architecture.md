@@ -12,8 +12,8 @@ with an imperative shell**. One main thread does all domain work. A network
 worker thread performs HTTP requests only:
 
 - **Core.** Domain logic: tracking, selection, mapping, calibration,
-  configuration, API schema validation, the device cache and scene
-  composition. It works on plain value types, never
+  configuration, API schema validation, the device cache, the action menu
+  and invocations, and scene composition. It works on plain value types, never
   performs I/O, and takes the current time as a parameter. It is compiled
   into the static library `btxr_core` and is the only code linked into the
   unit tests.
@@ -34,6 +34,7 @@ worker thread performs HTTP requests only:
                                              main loop)    ──► CalibrationSession
                                                │  ▲        ──► DeviceDirectory ─ApiRequest─┐
                                                │  │        ──► HealthMonitor ───ApiRequest─┤
+                                               │  │        ──► ActionInvoker ───ApiRequest─┤
                                                │  └─ApiResult───────────────────────────┐  │
                                                │           ──► build_scene() ─► Scene   │  │
                                                ▼                                  │     │  │
@@ -58,7 +59,8 @@ Every decision it delegates goes to the core.
 | `src/hud/` | `mapping` (camera→HUD math), `CalibrationSession`, `text_sanitize`, `Scene` data: core. `HudWindow`, `Renderer`, `TextRenderer`: shell | SDL3, SDL_ttf, epoxy/OpenGL, kept inside the `.cpp` files |
 | `src/input/` | `InputAction`/`CalibrationAction`/`InputEvent`, `InputAdapter` interface, `KeyboardAdapter` with pure `translate_key()` | std only |
 | `src/capture/` | `GrayFrame`, `V4l2Camera` | Linux V4L2 headers, kept inside `v4l2_camera.cpp` |
-| `src/model/device.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data | std only |
+| `src/model/device.hpp`, `action.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data. `ActionInvocation`, `ActionResult`: action request and response | std only |
+| `src/actions/` | `ActionMenu` (highlighted action), `ActionInvoker` (invocation lifecycle, retry, results), `format_uuid_v7`: core | std only |
 | `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
@@ -91,7 +93,8 @@ vsync is unavailable):
    `KeyPress` values into the `KeyboardAdapter`.
 2. **Input.** Every `InputAdapter` is asked for `InputEvent`s for the current
    mode. Events of the wrong type for the mode are ignored. In HUD mode Back
-   closes the panel, `C` enters calibration and `Q` quits. In calibration
+   closes the panel, Up/Down move the action highlight, Enter invokes the
+   highlighted action, `C` enters calibration and `Q` quits. In calibration
    mode `CalibrationSession::apply()` changes the working mapping.
 3. **Capture.** `V4l2Camera::poll()` dequeues all ready buffers without
    blocking, requeues all but the newest, and converts the newest to luma.
@@ -111,7 +114,10 @@ vsync is unavailable):
    `DeviceDirectory::want()`, and the requests it queues are submitted to the
    worker, together with a health probe when `HealthMonitor::due()` returns
    one. Health results go to the `HealthMonitor`; a probe's `401` also goes
-   to the `DeviceDirectory`, which owns the authentication state.
+   to the `DeviceDirectory`, which owns the authentication state. Action
+   results go to the `ActionInvoker`. Each one is audit-logged and
+   notified, and it triggers a refresh of the device.
+   `ActionMenu` is then synced with the open panel's live actions.
 8. **Scene.** `build_scene()` turns tracker, selection, device views, auth
    and service state, frame freshness, mapping, mode, calibration target and
    notifications into a toolkit-free `Scene`, including the status dot, the
@@ -122,7 +128,9 @@ vsync is unavailable):
 
 All core calls receive the single `now` sampled at the top of the iteration.
 `Refresh` (step 2) calls `DeviceDirectory::refresh()` for the selected marker
-and submits the request immediately.
+and submits the request immediately. `Activate` (step 2) calls
+`ActionInvoker::activate()` with a fresh UUIDv7 and submits the `POST`
+immediately.
 
 ## 5. State machines
 
@@ -201,6 +209,19 @@ The contract is in [the API](api.md) §10.
 One probe is in flight at a time; the next is due one interval after the
 answer, and a probe without a result is abandoned after three intervals.
 
+### 5.3b Action invocations (`ActionInvoker`)
+
+The contract is in [the API](api.md) §6 and §7.4. One entry per device:
+
+```text
+ idle ─Activate (enabled)─► pending ─200─────────────────────────► succeeded
+                              │ ├─HTTP error, redirect, queue full─► failed
+                              │ └─timeout, transport, bad 200─────► unknown
+ pending: Activate ──► "already pending", nothing sent
+ unknown: same action again within 10 min ──► pending (same body and id)
+ any outcome ──► device refresh; a 401 also rejects authentication globally
+```
+
 ### 5.4 Application modes
 
 `AppMode::Hud` ⇄ `AppMode::Calibration`. Calibration starts with
@@ -253,7 +274,7 @@ preview texture only while calibration or the feed needs it.
 `log::write(level, component, event, {fields})` serializes one JSON object
 per line to stderr, with its own escaping. Field values are typed
 (`bool`/integer/`double`/string/`null`). Components in use: `app`, `auth`,
-`capture`, `calibration`, `config`, `detection`, `hud`, `input`, `network`,
+`action`, `capture`, `calibration`, `config`, `detection`, `hud`, `input`, `network`,
 `selection`. Raw tokens must never be passed to the logger. The `auth`
 component logs whether `BEASTTAGXR_TOKEN` is present, its non-sensitive claims,
 and authentication rejection. All logging happens on the main thread.
@@ -271,7 +292,7 @@ and authentication rejection. All logging happens on the main thread.
 
 | Future work | Where it plugs in |
 |---|---|
-| Phase 3 actions | `Device::actions` is already parsed and validated. Add menu state in the core (highlighted action), `Activate` handling in `Application`, a `POST` in `HttpClient`, an `InvokeAction` request kind in `api_protocol`, and the action endpoint to the mock service |
+| Parameterized actions | `ActionInvocation` and `serialize_action_invocation()` would gain the parameters; the menu would need an input mode |
 | Other input sources | A new `InputAdapter` implementation registered in `Application::input_adapters_`. The glasses' buttons are not usable (D-096) |
 | Pose estimation | A new adapter step after `detect()` using the `Observation` corners. The mapping stays in `hud/mapping` |
 | Additional tag families | `kFamilies` in `apriltag_detector.cpp` |

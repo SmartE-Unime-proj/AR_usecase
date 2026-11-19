@@ -138,4 +138,34 @@ otherwise, run
 
 ## Phase 3: mock actions
 
-Added when that phase is implemented.
+Same setup as phase 2. The mock keeps device state in memory, so restart it
+to start over. Device versions and statuses below assume a fresh mock.
+
+### Menu and styling
+
+- [ ] Tag 0 (laser cutter): the panel lists "Start test", "Stop test" and "Log daily inspection", with the first highlighted and the footer hint "Up/Down, Enter: run"
+- [ ] "Start test" and "Stop test" have an amber bar and `!` (command); "Log daily inspection" has neither (acknowledge)
+- [ ] "Stop test" is dimmed with "No test running"
+- [ ] Down/Up (and Tab/Shift+Tab) move the highlight and wrap around; with the panel closed they do nothing
+- [ ] Tags 2 and 7: the compressor shows two actions (one disabled, "Pressure too high"); the notice board has no menu and no hint
+- [ ] Dwell never invokes anything: the mock logs no `POST` while tags are only looked at
+
+### Invocation
+
+- [ ] Enter on "Start test": the row shows "Sending..." then "Accepted: Test running"; a green notification "Laser Cutter: Start test - Accepted: Test running" appears; the mock logs a `new` action and a following `GET /devices/laser-cutter`
+- [ ] After the refresh the ring turns blue, the status is "Test running", "Start test" is disabled and "Stop test" is enabled; the highlight stays on the same action
+- [ ] Enter on "Stop test" works without a `409` (the refresh rebound the version); the status returns to "Available"
+- [ ] Enter on a disabled action shows "Action disabled: <reason>" and the mock logs no `POST`
+- [ ] Tag 1 (3D printer), "Pause print": the row and notification show "Failed: Printer is changing layers; try again" in red
+- [ ] Tag 1, "Request filament": after about 3 s the row shows "Unknown outcome - Enter to retry" in amber, and the notification never reports success
+- [ ] Enter again on "Request filament": the mock logs `replayed` with the same key, and the row shows "Accepted: Filament ordered"
+- [ ] Activate "Request filament" (on a fresh mock), then turn to another tag before it times out: the notification names "3D Printer"
+- [ ] Enter twice quickly on the same device: the second shows "An action is already pending on ..."
+- [ ] Cover the selected tag (LOST) and press Enter: "Tag lost: action not sent", no `POST`
+- [ ] After running an action, restart the mock (versions reset) and press Enter on an enabled action without refreshing: a `409` "Device state has changed; refresh and retry" failure, followed by a refresh
+
+### Audit log
+
+- [ ] `action_requested` and `action_completed` (component `action`) include subject, device id and name, action id, instance id, client request id, site/family/tag, requested_at, outcome, HTTP status, device version and latency
+- [ ] `client_request_id` values are lowercase UUIDv7 (`xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx`) and the retry reuses the original one
+- [ ] `BEASTTAGXR_TOKEN` never appears in the logs

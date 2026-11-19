@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Phase 3 mock actions (specification section 22.3):
+  - Live panels show up to four actions. Up/Down (or Tab/Shift+Tab) move the
+    highlight and Enter invokes the highlighted action. Commands have an
+    amber bar and a `!` mark, and disabled actions are dimmed with their
+    reason. Dwell never invokes an action.
+  - `POST /action-invocations` with a UUIDv7 `client_request_id` and the
+    action's `expected_device_version`. One invocation per device can be
+    pending at a time.
+  - Outcomes on the action row and in a notification naming the device:
+    `Sending...`, `Accepted`/`Done` with the new state, `Failed` with the
+    server message, or `Unknown outcome` after a timeout. Enter on the same
+    action then retries with the identical request, which the service answers
+    with its recorded result.
+  - The device is refreshed after every action outcome.
+  - Audit log records `action_requested` and `action_completed` with the
+    fields of specification section 19.2, including the JWT subject.
+  - The mock service runs actions: version binding, a 10-minute idempotency
+    store, and per-action effects, delays and errors in
+    `scripts/mock-service-data.json`, which gains demo actions.
 - Demonstration camera feed for screen sharing: `V` toggles a greyscale
   camera image behind the HUD, drawn through the mapping so rings sit on
   the tags. It is off by default; `hud.camera_feed` or `--camera-feed`
