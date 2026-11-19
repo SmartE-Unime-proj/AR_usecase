@@ -359,3 +359,83 @@ TEST_CASE("health") {
     CHECK_FALSE(parse_service_health(R"({"schema_version": 1})").has_value());
     CHECK_FALSE(parse_service_health("not json").has_value());
 }
+
+namespace {
+
+ActionInvocation invocation() {
+    return {"act-7f31", "test.start", "Start test", "device-91", 42, "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
+            marker()};
+}
+
+// Spec 11.6 example response.
+const char* const kActionResult = R"({
+  "client_request_id": "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
+  "device_id": "device-91",
+  "device_name": "Laser Cutter",
+  "action_id": "test.start",
+  "result": "accepted",
+  "device_version": 43,
+  "state": {"status_code": "starting", "status_label": "Starting"}
+})";
+
+std::string action_result_with(const std::string& from, const std::string& to) {
+    std::string body = kActionResult;
+    const auto pos = body.find(from);
+    REQUIRE(pos != std::string::npos);
+    return body.replace(pos, from.size(), to);
+}
+
+} // namespace
+
+TEST_CASE("action invocation: path and body") {
+    CHECK(action_invocations_path() == "/action-invocations");
+    // Key order is fixed, so a retry resends byte-identical JSON.
+    CHECK(serialize_action_invocation(invocation()) ==
+          R"({"action_instance_id":"act-7f31","client_request_id":"018fa7d4-8fd4-7b50-a386-71df1ee5513d",)"
+          R"("device_id":"device-91","expected_device_version":42,)"
+          R"("marker":{"family":"tag36h11","site_id":"building-a","tag_id":125}})");
+}
+
+TEST_CASE("action result: spec example is accepted") {
+    auto r = parse_action_result(kActionResult, invocation());
+    REQUIRE_MESSAGE(r.has_value(), (r ? "" : r.error()));
+    CHECK(r->client_request_id == "018fa7d4-8fd4-7b50-a386-71df1ee5513d");
+    CHECK(r->device_id == "device-91");
+    CHECK(r->device_name == "Laser Cutter");
+    CHECK(r->action_id == "test.start");
+    CHECK(r->result == ActionResultKind::Accepted);
+    CHECK(r->device_version == 43);
+    CHECK(r->status_code == "starting");
+    CHECK(r->status_label == "Starting");
+
+    auto completed = parse_action_result(action_result_with("\"accepted\"", "\"completed\""), invocation());
+    REQUIRE(completed.has_value());
+    CHECK(completed->result == ActionResultKind::Completed);
+
+    auto unnamed =
+        parse_action_result(action_result_with(R"("device_name": "Laser Cutter",)", ""), invocation());
+    REQUIRE(unnamed.has_value());
+    CHECK_FALSE(unnamed->device_name);
+}
+
+TEST_CASE("action result: violations reject the response") {
+    auto rejected = [](const std::string& body, const char* why) {
+        INFO(why);
+        CHECK_FALSE(parse_action_result(body, invocation()).has_value());
+    };
+    rejected("[]", "not an object");
+    rejected(
+        action_result_with("018fa7d4-8fd4-7b50-a386-71df1ee5513d", "018fa7d4-0000-7b50-a386-71df1ee5513d"),
+        "different client_request_id");
+    rejected(action_result_with(R"("device_id": "device-91")", R"("device_id": "device-92")"),
+             "different device");
+    rejected(action_result_with("\"test.start\"", "\"Test Start\""), "bad action id");
+    rejected(action_result_with("\"accepted\"", "\"queued\""), "unknown result");
+    rejected(action_result_with("43", "-1"), "negative version");
+    rejected(action_result_with("43", "43.5"), "fractional version");
+    rejected(action_result_with("\"Starting\"", "\"\""), "empty status label");
+    rejected(action_result_with("\"Starting\"", "\"" + std::string(41, 's') + "\""), "status label too long");
+    rejected(action_result_with("\"starting\"", "\"Starting!\""), "bad status code");
+    rejected(action_result_with("\"Laser Cutter\"", "\"" + std::string(81, 'n') + "\""), "name too long");
+    rejected(action_result_with(R"("state":)", R"("status":)"), "state missing");
+}

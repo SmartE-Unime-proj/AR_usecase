@@ -55,6 +55,8 @@ const char* not_found_message(ApiRequestKind kind) {
         return "Device not found";
     case ApiRequestKind::Health:
         return "Health endpoint not found";
+    case ApiRequestKind::InvokeAction:
+        return "Action endpoint not found";
     }
     return "Not found";
 }
@@ -113,8 +115,19 @@ std::string ApiRequest::path() const {
         return device_path(device_id);
     case ApiRequestKind::Health:
         return health_path();
+    case ApiRequestKind::InvokeAction:
+        return action_invocations_path();
     }
     return {};
+}
+
+HttpMethod ApiRequest::method() const {
+    return kind == ApiRequestKind::InvokeAction ? HttpMethod::Post : HttpMethod::Get;
+}
+
+std::string ApiRequest::body() const {
+    return invocation && kind == ApiRequestKind::InvokeAction ? serialize_action_invocation(*invocation)
+                                                              : std::string();
 }
 
 std::string_view to_string(ApiRequestKind kind) {
@@ -125,6 +138,8 @@ std::string_view to_string(ApiRequestKind kind) {
         return "fetch_device";
     case ApiRequestKind::Health:
         return "health";
+    case ApiRequestKind::InvokeAction:
+        return "invoke_action";
     }
     return "unknown";
 }
@@ -201,6 +216,19 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
             r.outcome = std::move(*health);
         } else {
             r.outcome = invalid(health.error());
+        }
+        break;
+    }
+    case ApiRequestKind::InvokeAction: {
+        if (!request.invocation) {
+            r.outcome = invalid("action request without an invocation");
+            break;
+        }
+        auto action = parse_action_result(outcome->body, *request.invocation);
+        if (action) {
+            r.outcome = std::move(*action);
+        } else {
+            r.outcome = invalid(action.error());
         }
         break;
     }

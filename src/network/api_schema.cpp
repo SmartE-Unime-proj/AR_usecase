@@ -434,6 +434,25 @@ std::string health_path() {
     return "/health";
 }
 
+std::string action_invocations_path() {
+    return "/action-invocations";
+}
+
+std::string serialize_action_invocation(const ActionInvocation& invocation) {
+    // nlohmann::json objects keep their keys sorted.
+    const json body = {
+        {"action_instance_id", invocation.action_instance_id},
+        {"device_id", invocation.device_id},
+        {"expected_device_version", invocation.expected_device_version},
+        {"client_request_id", invocation.client_request_id},
+        {"marker",
+         {{"site_id", invocation.marker.site_id},
+          {"family", invocation.marker.family},
+          {"tag_id", invocation.marker.tag_id}}},
+    };
+    return body.dump();
+}
+
 std::expected<MarkerBinding, std::string> parse_marker_binding(std::string_view body,
                                                                const MarkerId& requested) {
     try {
@@ -477,6 +496,46 @@ std::expected<ServiceHealth, std::string> parse_service_health(std::string_view 
             throw SchemaError{"health.status must be \"ok\""};
         }
         return h;
+    } catch (const SchemaError& e) {
+        return std::unexpected(e.message);
+    }
+}
+
+std::expected<ActionResult, std::string> parse_action_result(std::string_view body,
+                                                             const ActionInvocation& requested) {
+    try {
+        const json doc = parse_object(body);
+        const Object o(doc, "action_result");
+        ActionResult r;
+        r.client_request_id = o.string("client_request_id");
+        if (r.client_request_id != requested.client_request_id) {
+            throw SchemaError{"client_request_id does not match the request"};
+        }
+        r.device_id = o.string("device_id");
+        if (r.device_id != requested.device_id) {
+            throw SchemaError{"device_id does not match the request"};
+        }
+        r.device_name = o.optional_text("device_name", 1, kMaxDeviceName);
+        r.action_id = o.string("action_id");
+        if (!is_valid_code(r.action_id)) {
+            throw SchemaError{"action_result.action_id is invalid"};
+        }
+        const std::string result = o.string("result");
+        if (result == "accepted") {
+            r.result = ActionResultKind::Accepted;
+        } else if (result == "completed") {
+            r.result = ActionResultKind::Completed;
+        } else {
+            throw SchemaError{"action_result.result must be accepted or completed"};
+        }
+        r.device_version = o.integer("device_version", 0);
+        const Object state(o.required("state"), "action_result.state");
+        r.status_code = state.string("status_code");
+        if (!is_valid_code(r.status_code)) {
+            throw SchemaError{"action_result.state.status_code is invalid"};
+        }
+        r.status_label = state.text("status_label", 1, kMaxStatusLabel);
+        return r;
     } catch (const SchemaError& e) {
         return std::unexpected(e.message);
     }

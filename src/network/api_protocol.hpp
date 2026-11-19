@@ -4,11 +4,13 @@
 // The network worker turns an ApiRequest into HTTP and the HTTP outcome back
 // into an immutable ApiResult; both translations are pure and live here.
 
+#include "model/action.hpp"
 #include "model/device.hpp"
 #include "model/marker_id.hpp"
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -33,16 +35,21 @@ using HttpOutcome = std::expected<HttpResponse, TransportError>;
 
 // ---- API requests and results -----------------------------------------------
 
-enum class ApiRequestKind { ResolveMarker, FetchDevice, Health };
+enum class ApiRequestKind { ResolveMarker, FetchDevice, Health, InvokeAction };
+
+enum class HttpMethod { Get, Post };
 
 struct ApiRequest {
     std::uint64_t id = 0;
     ApiRequestKind kind = ApiRequestKind::ResolveMarker;
-    MarkerId marker;       // ResolveMarker.
-    std::string device_id; // FetchDevice.
+    MarkerId marker;       // ResolveMarker, InvokeAction.
+    std::string device_id; // FetchDevice, InvokeAction.
     // Health carries neither.
+    std::optional<ActionInvocation> invocation = std::nullopt; // InvokeAction only.
 
     std::string path() const;
+    HttpMethod method() const;
+    std::string body() const; // JSON for a POST, empty for a GET.
 };
 
 enum class FailureKind {
@@ -75,7 +82,7 @@ struct ApiResult {
     std::string device_id;
     long http_status = 0;
     double latency_ms = 0.0;
-    std::variant<MarkerBinding, Device, ServiceHealth, ApiFailure> outcome;
+    std::variant<MarkerBinding, Device, ServiceHealth, ActionResult, ApiFailure> outcome;
 
     const ApiFailure* failure() const { return std::get_if<ApiFailure>(&outcome); }
 };
