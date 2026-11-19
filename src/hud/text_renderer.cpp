@@ -24,6 +24,14 @@ constexpr std::array kFontCandidates{
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 };
 
+// DejaVu Sans covers many symbols the main candidates lack, such as U+2615.
+constexpr std::array kFallbackCandidates{
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+};
+constexpr std::string_view kNoFallback = "none";
+
 constexpr std::uint64_t kEvictAfterFrames = 120;
 constexpr std::size_t kMaxEntries = 512;
 constexpr std::size_t kMaxTextLength = 200;
@@ -33,16 +41,34 @@ struct Entry {
     std::uint64_t last_used = 0;
 };
 
+template <std::size_t N>
+std::string first_existing(const std::array<const char*, N>& candidates) {
+    for (const char* candidate : candidates) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 struct TextRenderer::Impl {
     std::array<TTF_Font*, 3> fonts{};
+    // One per role, sized like its font; SDL_ttf needs that (D-104).
+    std::array<TTF_Font*, 3> fallbacks{};
     std::unordered_map<std::string, Entry> cache;
     std::uint64_t frame = 0;
 
     ~Impl() {
         clear();
+        // Fallbacks must outlive the fonts that use them.
         for (TTF_Font* f : fonts) {
+            if (f)
+                TTF_CloseFont(f);
+        }
+        for (TTF_Font* f : fallbacks) {
             if (f)
                 TTF_CloseFont(f);
         }
@@ -57,19 +83,22 @@ struct TextRenderer::Impl {
     }
 };
 
-std::expected<std::unique_ptr<TextRenderer>, std::string> TextRenderer::create(const std::string& font_path) {
-    std::string path = font_path;
+std::expected<std::unique_ptr<TextRenderer>, std::string>
+TextRenderer::create(const std::string& font_path, const std::string& fallback_path) {
+    std::string path = font_path.empty() ? first_existing(kFontCandidates) : font_path;
     if (path.empty()) {
-        for (const char* candidate : kFontCandidates) {
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(candidate, ec)) {
-                path = candidate;
-                break;
-            }
-        }
-        if (path.empty()) {
-            return std::unexpected(std::string("no usable font found; set hud.font in the configuration"));
-        }
+        return std::unexpected(std::string("no usable font found; set hud.font in the configuration"));
+    }
+    // A missing default fallback only narrows the repertoire; an explicit one
+    // that fails to open is a configuration error.
+    std::string fallback;
+    if (fallback_path.empty()) {
+        fallback = first_existing(kFallbackCandidates);
+    } else if (fallback_path != kNoFallback) {
+        fallback = fallback_path;
+    }
+    if (fallback == path) {
+        fallback.clear();
     }
     if (!TTF_Init()) {
         return std::unexpected(std::string("SDL_ttf initialization failed: ") + SDL_GetError());
@@ -81,18 +110,34 @@ std::expected<std::unique_ptr<TextRenderer>, std::string> TextRenderer::create(c
             return std::unexpected("cannot open font '" + path + "': " + SDL_GetError());
         }
     }
-    return std::unique_ptr<TextRenderer>(new TextRenderer(std::move(impl), path));
+    if (!fallback.empty()) {
+        // Attach before the first render: glyphs looked up earlier stay
+        // cached as missing.
+        for (std::size_t i = 0; i < impl->fonts.size(); ++i) {
+            impl->fallbacks[i] = TTF_OpenFont(fallback.c_str(), 24.0f);
+            if (!impl->fallbacks[i] || !TTF_AddFallbackFont(impl->fonts[i], impl->fallbacks[i])) {
+                return std::unexpected("cannot use fallback font '" + fallback + "': " + SDL_GetError());
+            }
+        }
+    }
+    return std::unique_ptr<TextRenderer>(new TextRenderer(std::move(impl), path, fallback));
 }
 
-TextRenderer::TextRenderer(std::unique_ptr<Impl> impl, std::string path)
-    : impl_(std::move(impl)), font_path_(std::move(path)) {}
+TextRenderer::TextRenderer(std::unique_ptr<Impl> impl, std::string path, std::string fallback_path)
+    : impl_(std::move(impl)), font_path_(std::move(path)), fallback_font_path_(std::move(fallback_path)) {}
 
 TextRenderer::~TextRenderer() = default;
 
 void TextRenderer::set_sizes(float small_px, float body_px, float title_px) {
     const std::array sizes{small_px, body_px, title_px};
     for (std::size_t i = 0; i < sizes.size(); ++i) {
-        TTF_SetFontSize(impl_->fonts[i], std::max(sizes[i], 6.0f));
+        // Fallback first: resizing a font clears its glyph cache, which
+        // would otherwise keep the fallback's old metrics.
+        const float size = std::max(sizes[i], 6.0f);
+        if (impl_->fallbacks[i]) {
+            TTF_SetFontSize(impl_->fallbacks[i], size);
+        }
+        TTF_SetFontSize(impl_->fonts[i], size);
     }
     impl_->clear();
 }
@@ -101,7 +146,11 @@ TextTexture TextRenderer::get(FontRole role, std::string_view text) {
     if (text.empty()) {
         return {};
     }
-    std::string clean = sanitize_hud_text(text, kMaxTextLength);
+    TTF_Font* font = impl_->fonts[static_cast<std::size_t>(role)];
+    // TTF_FontHasGlyph also searches the fallback fonts.
+    std::string clean = sanitize_hud_text(text, kMaxTextLength, [font](char32_t cp) {
+        return TTF_FontHasGlyph(font, static_cast<Uint32>(cp));
+    });
     std::string key;
     key.reserve(clean.size() + 2);
     key.push_back(static_cast<char>('0' + static_cast<int>(role)));
@@ -116,7 +165,6 @@ TextTexture TextRenderer::get(FontRole role, std::string_view text) {
         impl_->clear();
     }
 
-    TTF_Font* font = impl_->fonts[static_cast<std::size_t>(role)];
     SDL_Surface* rendered =
         TTF_RenderText_Blended(font, clean.c_str(), clean.size(), SDL_Color{255, 255, 255, 255});
     if (!rendered) {

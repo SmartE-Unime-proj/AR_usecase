@@ -199,13 +199,14 @@ void read_config(const Reader& root, Config& c) {
     }
     if (root.has("hud")) {
         Reader r = root.child("hud");
-        r.check_keys({"ui_scale", "background", "fullscreen", "hide_cursor", "font", "show_center_marker",
-                      "show_safe_area", "camera_feed", "camera_feed_brightness"});
+        r.check_keys({"ui_scale", "background", "fullscreen", "hide_cursor", "font", "fallback_font",
+                      "show_center_marker", "show_safe_area", "camera_feed", "camera_feed_brightness"});
         r.read("ui_scale", c.hud.ui_scale);
         r.read("background", c.hud.background);
         r.read("fullscreen", c.hud.fullscreen);
         r.read("hide_cursor", c.hud.hide_cursor);
         r.read("font", c.hud.font);
+        r.read("fallback_font", c.hud.fallback_font);
         r.read("show_center_marker", c.hud.show_center_marker);
         r.read("show_safe_area", c.hud.show_safe_area);
         r.read("camera_feed", c.hud.camera_feed);
@@ -413,6 +414,7 @@ std::string to_json(const Config& c, int indent) {
           {"fullscreen", c.hud.fullscreen},
           {"hide_cursor", c.hud.hide_cursor},
           {"font", c.hud.font},
+          {"fallback_font", c.hud.fallback_font},
           {"show_center_marker", c.hud.show_center_marker},
           {"show_safe_area", c.hud.show_safe_area},
           {"camera_feed", c.hud.camera_feed},

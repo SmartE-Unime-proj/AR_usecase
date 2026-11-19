@@ -107,6 +107,9 @@ otherwise, run
 - [ ] Starting the client before the mock service: rings recover within about 10 s once the service is up
 - [ ] Detection, rendering and selection stay fluid while requests time out
 - [ ] Shutdown (`Q`) during a slow request exits promptly with status 0
+- [ ] `renderer_ready` logs `fallback_font` as the DejaVu Sans path (or `""` with `hud.fallback_font: "none"`)
+- [ ] A formatted value containing ✓ (U+2713) and ☕ (U+2615) shows both symbols at the size of the surrounding text with Fira Sans as `hud.font`; with `hud.fallback_font: "none"` both show as `?`
+- [ ] Symbols stay correctly sized after the window moves to the VITURE display (fonts rescale)
 
 ### Status dot, center marker and HUD area
 

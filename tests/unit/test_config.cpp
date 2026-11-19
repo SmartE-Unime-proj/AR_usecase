@@ -216,3 +216,13 @@ TEST_CASE("HUD indicator and health probe settings") {
     c.network.health_interval_ms = 600001;
     CHECK_FALSE(validate(c).has_value());
 }
+
+TEST_CASE("fallback font setting") {
+    Config c;
+    CHECK(c.hud.fallback_font.empty());
+    auto r = apply_json_config(c, R"({"hud": {"fallback_font": "none"}})");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    CHECK(c.hud.fallback_font == "none");
+    CHECK(to_json(c).find(R"("fallback_font": "none")") != std::string::npos);
+}

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `hud.fallback_font`: a font for glyphs the main font lacks. By default
+  DejaVu Sans is used when installed; `"none"` disables the fallback (D-104).
 - Phase 3 mock actions (specification section 22.3):
   - Live panels show up to four actions. Up/Down (or Tab/Shift+Tab) move the
     highlight and Enter invokes the highlighted action. Commands have an
@@ -125,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- HUD text is no longer limited to Latin: any symbol the HUD font can draw is
+  shown, for example ✓ and ☕ in formatted values. Invisible, directional and
+  combining characters are still shown as `?` (D-104).
 - Phase 4 (glasses buttons) is dropped: the VITURE Beast's buttons report
   nothing to the host, so input stays keyboard only. Spec 9.3 and 22.4 are
   amended (D-096).

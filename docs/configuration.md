@@ -53,6 +53,7 @@ complete file.
 | `hud.fullscreen` | true | `--windowed` / `--fullscreen` override it |
 | `hud.hide_cursor` | true | |
 | `hud.font` | `""` | Font file path. Empty searches Fira Sans, Source Sans 3, Liberation Sans, DejaVu Sans and Noto Sans |
+| `hud.fallback_font` | `""` | Font file path for glyphs `hud.font` lacks, such as ✓ or ☕ (D-104). Empty uses DejaVu Sans if installed, otherwise no fallback. `"none"` disables it. An explicit path that cannot be opened stops startup |
 | `hud.show_center_marker` | true | Faint crosshair at the mapped camera-frame center, the point selection measures from. Hidden when it falls outside the safe area |
 | `hud.show_safe_area` | true | Corner brackets at the safe-area corners in the normal HUD. Calibration always draws the full outline |
 | `hud.camera_feed` | false | Starts with the greyscale demonstration camera feed shown behind the HUD (D-095). `V` toggles it at runtime. Also `--camera-feed` |

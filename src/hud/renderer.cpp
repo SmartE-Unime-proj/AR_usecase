@@ -561,12 +561,12 @@ struct Renderer::Impl {
     }
 };
 
-std::expected<std::unique_ptr<Renderer>, std::string> Renderer::create(const std::string& font_path,
-                                                                       double ui_scale) {
+std::expected<std::unique_ptr<Renderer>, std::string>
+Renderer::create(const std::string& font_path, const std::string& fallback_font_path, double ui_scale) {
     auto impl = std::make_unique<Impl>();
     impl->ui_scale = ui_scale;
 
-    auto text = TextRenderer::create(font_path);
+    auto text = TextRenderer::create(font_path, fallback_font_path);
     if (!text)
         return std::unexpected(text.error());
     impl->text = std::move(*text);
@@ -615,6 +615,10 @@ Renderer::~Renderer() = default;
 
 const std::string& Renderer::font_path() const {
     return impl_->text->font_path();
+}
+
+const std::string& Renderer::fallback_font_path() const {
+    return impl_->text->fallback_font_path();
 }
 
 void Renderer::upload_preview(const GrayFrame& frame, const Rect& roi_px) {

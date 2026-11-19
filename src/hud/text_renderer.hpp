@@ -21,8 +21,11 @@ struct TextTexture {
 
 class TextRenderer {
 public:
-    // `font_path` may be empty to search the built-in list.
-    static std::expected<std::unique_ptr<TextRenderer>, std::string> create(const std::string& font_path);
+    // `font_path` may be empty to search the built-in list. `fallback_path`
+    // supplies glyphs the font lacks: empty searches for DejaVu Sans, and
+    // "none" disables it (D-104).
+    static std::expected<std::unique_ptr<TextRenderer>, std::string> create(const std::string& font_path,
+                                                                            const std::string& fallback_path);
     ~TextRenderer();
     TextRenderer(const TextRenderer&) = delete;
     TextRenderer& operator=(const TextRenderer&) = delete;
@@ -36,12 +39,15 @@ public:
     void end_frame();
 
     const std::string& font_path() const { return font_path_; }
+    // Empty when no fallback font is in use.
+    const std::string& fallback_font_path() const { return fallback_font_path_; }
 
 private:
     struct Impl;
-    explicit TextRenderer(std::unique_ptr<Impl> impl, std::string path);
+    TextRenderer(std::unique_ptr<Impl> impl, std::string path, std::string fallback_path);
     std::unique_ptr<Impl> impl_;
     std::string font_path_;
+    std::string fallback_font_path_;
 };
 
 } // namespace btxr
