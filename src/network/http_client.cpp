@@ -43,23 +43,29 @@ TransportErrorKind classify(cpr::ErrorCode code, bool too_large) {
 
 struct HttpClient::Impl {
     HttpClientConfig config;
-    cpr::Session session;
+    // GET and POST use separate sessions: cpr keeps a body set on a session
+    // and would send it with a later GET.
+    cpr::Session get_session;
+    cpr::Session post_session;
     std::string body;
     bool too_large = false;
     const std::atomic<bool>* cancel = nullptr;
+
+    bool configure(cpr::Session& s, const std::string& bearer_token, bool json_body);
+    HttpOutcome perform(cpr::Session& s, std::string_view path, const std::atomic<bool>& cancel, bool post);
 };
 
-std::expected<std::unique_ptr<HttpClient>, std::string> HttpClient::create(HttpClientConfig config,
-                                                                           const std::string& bearer_token) {
-    auto impl = std::make_unique<Impl>();
-    impl->config = std::move(config);
-    const HttpClientConfig& cfg = impl->config;
-    cpr::Session& s = impl->session;
-    Impl* self = impl.get(); // Stable: Impl is heap-allocated and never moved.
+bool HttpClient::Impl::configure(cpr::Session& s, const std::string& bearer_token, bool json_body) {
+    const HttpClientConfig& cfg = config;
+    Impl* self = this; // Stable: Impl is heap-allocated and never moved.
 
     // The token lives only in the session's headers; it is never logged and,
     // because redirects are refused, never sent to another URL.
-    s.SetHeader(cpr::Header{{"Authorization", "Bearer " + bearer_token}, {"Accept", "application/json"}});
+    cpr::Header headers{{"Authorization", "Bearer " + bearer_token}, {"Accept", "application/json"}};
+    if (json_body) {
+        headers.emplace("Content-Type", "application/json");
+    }
+    s.SetHeader(headers);
     s.SetUserAgent(cpr::UserAgent{cfg.user_agent});
     s.SetTimeout(cpr::Timeout{std::chrono::milliseconds(cfg.timeout_ms)});
     s.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::milliseconds(cfg.timeout_ms)});
@@ -89,7 +95,29 @@ std::expected<std::unique_ptr<HttpClient>, std::string> HttpClient::create(HttpC
     if (cfg.endpoint.loopback) {
         ok = ok && curl_easy_setopt(c, CURLOPT_NOPROXY, "*") == CURLE_OK;
     }
-    if (!ok) {
+    return ok;
+}
+
+HttpOutcome HttpClient::Impl::perform(cpr::Session& s, std::string_view path,
+                                      const std::atomic<bool>& cancel_flag, bool post) {
+    body.clear();
+    too_large = false;
+    cancel = &cancel_flag;
+    s.SetUrl(cpr::Url{config.endpoint.url(path)});
+    const cpr::Response r = post ? s.Post() : s.Get();
+    cancel = nullptr;
+    if (r.error.code != cpr::ErrorCode::OK) {
+        return std::unexpected(TransportError{classify(r.error.code, too_large), r.error.message});
+    }
+    return HttpResponse{r.status_code, std::move(body)};
+}
+
+std::expected<std::unique_ptr<HttpClient>, std::string> HttpClient::create(HttpClientConfig config,
+                                                                           const std::string& bearer_token) {
+    auto impl = std::make_unique<Impl>();
+    impl->config = std::move(config);
+    if (!impl->configure(impl->get_session, bearer_token, false) ||
+        !impl->configure(impl->post_session, bearer_token, true)) {
         return std::unexpected(std::string("libcurl does not support a required option (need >= 7.85)"));
     }
     return std::unique_ptr<HttpClient>(new HttpClient(std::move(impl)));
@@ -99,17 +127,12 @@ HttpClient::HttpClient(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 HttpClient::~HttpClient() = default;
 
 HttpOutcome HttpClient::get(std::string_view path, const std::atomic<bool>& cancel) {
-    Impl& m = *impl_;
-    m.body.clear();
-    m.too_large = false;
-    m.cancel = &cancel;
-    m.session.SetUrl(cpr::Url{m.config.endpoint.url(path)});
-    const cpr::Response r = m.session.Get();
-    m.cancel = nullptr;
-    if (r.error.code != cpr::ErrorCode::OK) {
-        return std::unexpected(TransportError{classify(r.error.code, m.too_large), r.error.message});
-    }
-    return HttpResponse{r.status_code, std::move(m.body)};
+    return impl_->perform(impl_->get_session, path, cancel, false);
+}
+
+HttpOutcome HttpClient::post(std::string_view path, std::string json_body, const std::atomic<bool>& cancel) {
+    impl_->post_session.SetBody(cpr::Body{std::move(json_body)});
+    return impl_->perform(impl_->post_session, path, cancel, true);
 }
 
 } // namespace btxr

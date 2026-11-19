@@ -50,7 +50,9 @@ void NetworkWorker::run() {
             queue_.pop_front();
         }
         const auto start = std::chrono::steady_clock::now();
-        const HttpOutcome outcome = client_->get(request.path(), stop_);
+        const HttpOutcome outcome = request.method() == HttpMethod::Post
+                                        ? client_->post(request.path(), request.body(), stop_)
+                                        : client_->get(request.path(), stop_);
         ApiResult result = interpret_response(request, outcome);
         result.latency_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

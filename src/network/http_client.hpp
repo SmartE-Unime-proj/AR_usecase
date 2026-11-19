@@ -36,6 +36,9 @@ public:
     // transfer in progress. Not thread-safe; one caller at a time.
     HttpOutcome get(std::string_view path, const std::atomic<bool>& cancel);
 
+    // Blocking POST of a JSON body (docs/api.md 6). Same rules as get().
+    HttpOutcome post(std::string_view path, std::string json_body, const std::atomic<bool>& cancel);
+
 private:
     struct Impl;
     explicit HttpClient(std::unique_ptr<Impl> impl);
