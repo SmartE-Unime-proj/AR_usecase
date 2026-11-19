@@ -392,7 +392,7 @@ struct Renderer::Impl {
     void draw_center_marker(Vec2 position) {
         const Vec2 c = px(position);
         const double gap = u(6), arm = u(14), t = u(2);
-        const Color color = kDim.with_alpha(0.35f);
+        const Color color = kDim.with_alpha(0.85f);
         rect(c.x - gap - arm, c.y - t / 2, arm, t, color);
         rect(c.x + gap, c.y - t / 2, arm, t, color);
         rect(c.x - t / 2, c.y - gap - arm, t, arm, color);
