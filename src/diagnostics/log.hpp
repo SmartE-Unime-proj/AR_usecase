@@ -40,6 +40,9 @@ struct Field {
     Field(std::string_view k, const std::string& v) : key(k), value(v) {}
 };
 
+// Current UTC time as in the records, e.g. "2026-11-09T11:40:00.124Z".
+std::string utc_timestamp();
+
 void set_level(Level level);
 bool enabled(Level level);
 

@@ -158,3 +158,53 @@ TEST_CASE("a 200 health response becomes a ServiceHealth result") {
     CHECK(failure_of(interpret_response(probe, http(404, ""))).message == "Health endpoint not found");
     CHECK(failure_of(interpret_response(probe, http(401, ""))).kind == FailureKind::Unauthenticated);
 }
+
+namespace {
+
+ApiRequest action_request() {
+    ApiRequest r{11, ApiRequestKind::InvokeAction, marker(), "device-91"};
+    r.invocation = ActionInvocation{"act-7f31",  "test.start", "Start test",
+                                    "device-91", 42,           "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
+                                    marker()};
+    return r;
+}
+
+} // namespace
+
+TEST_CASE("action requests are POSTs with a JSON body") {
+    const ApiRequest r = action_request();
+    CHECK(r.path() == "/action-invocations");
+    CHECK(r.method() == HttpMethod::Post);
+    CHECK(r.body().find(R"("client_request_id":"018fa7d4-8fd4-7b50-a386-71df1ee5513d")") !=
+          std::string::npos);
+    CHECK(fetch_request().method() == HttpMethod::Get);
+    CHECK(fetch_request().body().empty());
+    CHECK(to_string(ApiRequestKind::InvokeAction) == "invoke_action");
+}
+
+TEST_CASE("a 200 action response becomes an ActionResult") {
+    auto r = interpret_response(action_request(),
+                                http(200, R"({"client_request_id":"018fa7d4-8fd4-7b50-a386-71df1ee5513d",
+                                              "device_id":"device-91","action_id":"test.start",
+                                              "result":"completed","device_version":43,
+                                              "state":{"status_code":"idle","status_label":"Idle"}})"));
+    CHECK(r.kind == ApiRequestKind::InvokeAction);
+    CHECK(r.device_id == "device-91");
+    CHECK(r.marker == marker());
+    REQUIRE(std::holds_alternative<ActionResult>(r.outcome));
+    CHECK(std::get<ActionResult>(r.outcome).status_label == "Idle");
+
+    CHECK(failure_of(interpret_response(action_request(), http(200, "{}"))).kind ==
+          FailureKind::InvalidResponse);
+}
+
+TEST_CASE("action rejections carry the server's code and message") {
+    const auto& f = failure_of(
+        interpret_response(action_request(), http(409, R"({"error":{"code":"device_version_mismatch",
+                                                 "message":"Device state has changed"}})")));
+    CHECK(f.kind == FailureKind::Service);
+    CHECK(f.error_code == "device_version_mismatch");
+    CHECK(f.message == "Device state has changed");
+    CHECK(failure_of(interpret_response(action_request(), http(404, ""))).message ==
+          "Action endpoint not found");
+}

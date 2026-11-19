@@ -305,8 +305,8 @@ These problems make only the field **invalid**:
 
 ### 5.4 Actions
 
-Actions are typed and parameterless (spec 10). The phase 2 client validates
-them but does not display them.
+Actions are typed and parameterless (spec 10). The client shows them in the
+panel's action menu and invokes them as described in §6 and §7.4.
 
 | Property | Type | Required | Rules |
 |---|---|---|---|
@@ -336,7 +336,6 @@ POST /action-invocations
 
 There is one fixed endpoint for all actions (spec 11.6). The client sends an
 action only after an explicit `Activate` input and never on dwell (spec 8.3).
-Client support arrives in phase 3.
 
 ### 6.1 Request body
 
@@ -451,12 +450,30 @@ pending request is evicted first. Nothing is persisted.
 A failed refresh of a device that already has valid data keeps that data,
 logs the failure and shows a transient notification.
 
-### 7.4 Logging
+### 7.4 Actions
+
+1. `Up`/`Down` (or `Tab`/`Shift+Tab`) move the highlight in the open panel's
+   menu; `Enter` invokes the highlighted action. Nothing is sent while the
+   selected tag is lost, for a disabled action (its `disabled_reason` is shown
+   instead), or while another invocation for the same device is pending.
+2. The client generates a new UUIDv7 `client_request_id` and binds the
+   request to the action's `expected_device_version`.
+3. The outcome is shown on the action's row and in a notification naming the
+   device. A `200` is a success. A timeout, a broken connection or an
+   unreadable answer is an `Unknown outcome`. Any HTTP error is a failure
+   showing `error.message`.
+4. After an `Unknown outcome`, invoking the same action again within 10 minutes
+   resends the identical body with the same `client_request_id` (§6.2, §6.5).
+5. After every outcome the device is fetched again (§5), because its version
+   has or may have changed.
+
+### 7.5 Logging
 
 Requests are logged with method, path, HTTP status, `error.code`,
 `correlation_id` and latency. Bodies of successful responses are summarized,
 not dumped. The `Authorization` header and the token are never logged
-(spec 12.5).
+(spec 12.5). Action invocations are also audit-logged (spec 19.2) as
+`action_requested` and `action_completed`.
 
 ---
 
@@ -469,7 +486,7 @@ release.
 
 ## 9. Mock service
 
-`scripts/mock-service.bb` implements §4, §5 and §10 over plain HTTP on the
+`scripts/mock-service.bb` implements §4, §5, §6 and §10 over plain HTTP on the
 loopback interface, for development and the demo checklist:
 
 ```sh
@@ -480,8 +497,11 @@ BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 The mock accepts any non-empty bearer token, except `expired`, which returns
 `401 token_expired`. Its data file maps markers to devices and can add an
 artificial delay or a raw (invalid) body per device, to exercise the
-`loading` and `unavailable` states. It answers `POST /action-invocations`
-with `501` until phase 3.
+`loading` and `unavailable` states. Device state lives in memory: actions
+change it until the mock restarts. Per-action `_mock` objects set the
+result, the new status, actions to enable or disable, a first-run delay
+(to provoke an `Unknown outcome`) or a forced error. See the header of
+`scripts/mock-service.bb`.
 
 ---
 

@@ -55,6 +55,7 @@ void add_calibration_overlay(const SceneInputs& in, Scene& s) {
 constexpr Color kWarnColor{1.0f, 0.72f, 0.10f, 1.0f};
 constexpr Color kErrorColor{1.0f, 0.35f, 0.30f, 1.0f};
 constexpr Color kOkColor{0.30f, 0.85f, 0.40f, 1.0f};
+constexpr Color kDimColor{0.70f, 0.70f, 0.72f, 1.0f};
 constexpr double kStalledIntensity = 0.35;
 
 // Opacity between 35 % and 100 %, once per `period_s`, peaking at t = 0.
@@ -128,7 +129,40 @@ std::string identity_line(const MarkerId& id, const DeviceView& v) {
     return s;
 }
 
-ScenePanel live_panel(const MarkerId& id, const DeviceView& v, bool lost) {
+Color invocation_color(InvocationState state) {
+    switch (state) {
+    case InvocationState::Pending:
+        break;
+    case InvocationState::Succeeded:
+        return kOkColor;
+    case InvocationState::Failed:
+        return kErrorColor;
+    case InvocationState::Unknown:
+        return kWarnColor;
+    }
+    return kDimColor;
+}
+
+// The latest invocation result on a row takes precedence over its disabled
+// reason: it is the more recent information.
+std::vector<SceneAction> action_rows(const Device& d, const SceneInputs& in) {
+    std::vector<SceneAction> rows;
+    for (std::size_t i = 0; i < d.actions.size(); ++i) {
+        const DeviceAction& a = d.actions[i];
+        SceneAction row{a.label,  a.kind == ActionKind::Command, a.enabled, in.highlighted_action == i, "",
+                        kDimColor};
+        if (in.invocation && in.invocation->action_instance_id == a.action_instance_id) {
+            row.detail = in.invocation->text();
+            row.detail_color = invocation_color(in.invocation->state);
+        } else if (!a.enabled) {
+            row.detail = a.disabled_reason.value_or("");
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+ScenePanel live_panel(const MarkerId& id, const DeviceView& v, bool lost, const SceneInputs& in) {
     const Device& d = *v.device;
     ScenePanel p;
     p.title = d.name.value_or("Tag " + std::to_string(id.tag_id));
@@ -146,6 +180,10 @@ ScenePanel live_panel(const MarkerId& id, const DeviceView& v, bool lost) {
     }
     if (v.refreshing) {
         p.footer += p.footer.empty() ? "Refreshing..." : "   Refreshing...";
+    }
+    p.actions = action_rows(d, in);
+    if (!p.actions.empty()) {
+        p.footer += p.footer.empty() ? "Up/Down, Enter: run" : "   Up/Down, Enter: run";
     }
     return p;
 }
@@ -235,7 +273,7 @@ Scene build_scene(const SceneInputs& in) {
     if (sel.selected && sel.panel_open && in.auth == AuthState::Active) {
         const DeviceView view = view_for(in, *sel.selected);
         if (view.state == DeviceViewState::Live) {
-            s.panel = live_panel(*sel.selected, view, sel.lost);
+            s.panel = live_panel(*sel.selected, view, sel.lost, in);
         } else if (view.state == DeviceViewState::Unavailable) {
             s.panel = unavailable_panel(*sel.selected, view, sel.lost);
         }

@@ -3,6 +3,7 @@
 // JSON schema validation for device-service responses (spec 11, docs/api.md).
 // nlohmann/json stays inside api_schema.cpp; callers only see project types.
 
+#include "model/action.hpp"
 #include "model/device.hpp"
 #include "model/marker_id.hpp"
 
@@ -43,6 +44,11 @@ bool is_valid_code(std::string_view code);
 std::string marker_path(const MarkerId& marker);
 std::string device_path(std::string_view device_id);
 std::string health_path();
+std::string action_invocations_path();
+
+// The `POST /action-invocations` body (docs/api.md 6.1). Keys are written in
+// a fixed order, so the same invocation always serializes to the same bytes.
+std::string serialize_action_invocation(const ActionInvocation& invocation);
 
 // Each parser rejects the whole response with a reason, or returns a fully
 // validated value. Field-level problems are recorded on the field instead.
@@ -52,6 +58,10 @@ std::expected<Device, std::string> parse_device(std::string_view body, std::stri
 
 // `{"schema_version": 1, "status": "ok"}` (docs/api.md 10).
 std::expected<ServiceHealth, std::string> parse_service_health(std::string_view body);
+
+// Validates an action result against the invocation it answers (docs/api.md 6.4).
+std::expected<ActionResult, std::string> parse_action_result(std::string_view body,
+                                                             const ActionInvocation& requested);
 
 // Reads the structured error body (spec 11.8); nothing if it is malformed.
 std::optional<ApiError> parse_api_error(std::string_view body);

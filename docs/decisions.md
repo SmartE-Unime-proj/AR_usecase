@@ -135,7 +135,7 @@ owner's confirmation).
 ### D-052 — Phase 1 actions without targets (2026-11-10, Superseded by D-053)
 *Decision:* `NextItem`, `PreviousItem`, `Activate` and `Refresh` are accepted but do nothing (logged at debug) until phases 2 and 3.
 
-### D-053 — Refresh in phase 2 (2026-11-10, Accepted)
+### D-053 — Refresh in phase 2 (2026-11-10, Superseded by D-100)
 *Decision:* `Refresh` acts on the selected marker, whether or not its panel is open. It fetches the device again or, if the binding failed, resolves the binding again. A transient notification confirms it. `NextItem`, `PreviousItem` and `Activate` still do nothing until phase 3.
 
 ### D-096 — Glasses buttons dropped as an input source (2026-11-18, Accepted)
@@ -251,11 +251,42 @@ owner's confirmation).
 *Decision:* `GET /health` (docs/api.md 10), authenticated like every endpoint, answering `{"schema_version": 1, "status": "ok"}`. The core `HealthMonitor` schedules one probe at startup and then one per `network.health_interval_ms` after each answer, keeps at most one in flight, abandons a probe without a result after three intervals, and sends nothing without a token or after a rejection. It reads `AuthState` from `DeviceDirectory` instead of tracking authentication itself. A probe's `401` is passed to `DeviceDirectory::apply`, which rejects as for any other `401`. Probe ids start at 2^62 so they never collide with directory ids in the shared worker queue or the logs. A queue-full local failure leaves the state unchanged. Only state changes are logged at info (`server_state_changed`); routine probes are logged at debug (`health_checked`).
 *Consequences:* An invalid token is now detected at startup, before any tag is seen, so the rejection notice and the red dot appear immediately. A service without the endpoint shows as unreachable (amber) while lookups may still work. The probe is the one periodic request; device data is still never refreshed automatically (D-091). `scripts/mock-service.bb` answers the probe.
 
+## Actions
+
+### D-100 — Action menu and input (2026-11-19, Accepted)
+*Context:* Spec 10 defines the menu and spec 9 the inputs, but not what navigation does at the edges, when activation is allowed, or how disabled actions behave.
+*Decision:* The owner chose a new core module `src/actions/` (`ActionMenu`, `ActionInvoker`, UUID helper). The decisions are:
+- `NextItem`/`PreviousItem` move the highlight of the open panel's menu and wrap around. The highlight starts on the first action when a panel opens. It is kept by `action_instance_id` across refreshes and clamped when that action disappears.
+- `Activate` acts only on the highlighted action of an open panel with live data. It is refused with a notification while the selected tag is `lost`.
+- Disabled actions can be highlighted (owner's choice). They are drawn dimmed with `disabled_reason`, and `Activate` on one shows the reason and sends nothing.
+- `Refresh` is unchanged from D-053.
+- This replaces the last bullet of D-090: phase 3 displays and invokes actions.
+*Consequences:* With the panel closed, `NextItem`, `PreviousItem` and `Activate` still do nothing, and dwell never activates (spec 8.3).
+
+### D-101 — Invocation lifecycle (2026-11-19, Accepted)
+*Context:* Spec 11.7 covers timeouts but leaves concurrency, other failures, the retry, and what happens to cached data after an action open.
+*Decision:*
+- At most one invocation per device is pending; activating another on that device shows "An action is already pending". Other devices are independent (owner's choice).
+- A valid `200` is *succeeded*. A timeout, a transport failure, an oversized body or an invalid `200` body is an *unknown outcome*, because the service may have run the action. HTTP errors, a redirect and a full queue are *failed*, and a `401` additionally triggers the global rejection (D-091).
+- After an unknown outcome, activating the same action instance on that device within 10 minutes (the service's idempotency window) resends the identical invocation: same `client_request_id`, same `expected_device_version`, byte-identical body. Any other activation, or the window passing, drops it (owner's choice).
+- After every outcome, the device is refreshed. The cached device is not patched from the response's `state`, which lacks severity, fields and actions (owner's choice).
+- Action request ids start at 3·2^61, separate from the directory's and the health probe's.
+*Consequences:* A second action on the same device normally finds a refreshed version and does not get a `409`. A refresh already in flight when the action completes is not restarted, so it may briefly show the old state.
+
+### D-102 — Client request ids (2026-11-19, Accepted)
+*Decision:* `client_request_id` is a UUIDv7 (docs/api.md 3.1 prefers version 7). The core function `format_uuid_v7()` builds it from a Unix time in milliseconds and 10 random bytes. `Application` supplies `system_clock` and `std::random_device`, which keeps the core pure, adds no dependency, and lets tests use fixed inputs.
+
+### D-103 — Action feedback and audit log (2026-11-19, Accepted)
+*Decision:* The action row shows the latest invocation state of the selected device: `Sending...`, `Accepted: <state label>`, `Done: <state label>`, `Failed: <message>`, or `Unknown outcome - Enter to retry`. That text replaces the disabled reason on that row. Every completed invocation also posts a notification naming the device (owner's choice; spec 11.7 requires it when the user has moved on). Command rows carry an amber bar and a `!` mark (spec 10.2). The audit log (component `action`, spec 19.2) writes `action_requested` when a request is submitted and `action_completed` when it ends. Both records carry the JWT subject (passed from `main` after decoding the claims), the device, the action and instance ids, `client_request_id`, the scoped marker and the wall-clock request time. `action_completed` adds the HTTP status, error code, correlation id, resulting device version and latency. The token is never logged.
+
 ## Tooling
 
 ### D-080 — Tag sheet generator (2026-11-10, Accepted)
 *Decision:* `scripts/make-tag-sheet.bb` (babashka plus `rsvg-convert`) reads codes and bit layouts directly from the pinned AprilTag C sources, renders them exactly like `apriltag_to_image()`, and writes vector SVG pages in millimetres that are combined into an A4 PDF. The tag size is the outer edge of the black border (AprilTag convention). Each tag has a one-cell extra quiet zone, a dashed cut guide and a label, and each page has a 100 mm scale bar for checking print scaling.
 *Consequences:* Any supported family and ID can be printed. Output was verified by running the detector on rasterized pages (all tags decoded with Hamming distance 0).
 
-### D-081 — Mock device service (2026-11-10, Accepted)
+### D-081 — Mock device service (2026-11-10, Superseded by D-082)
 *Decision:* `scripts/mock-service.bb` uses babashka's bundled http-kit and cheshire, so it needs nothing new. It listens on loopback only and serves `docs/api.md` §4–5 from `scripts/mock-service-data.json`. Per-device `_mock` options add a delay or replace the body with a raw (invalid) one. The data covers each HUD state: severities, a shared device, invalid fields, an unbound marker, a timeout and a schema violation. Any non-empty token is accepted except `expired` (`401`). `POST /action-invocations` returns `501` until phase 3.
+
+### D-082 — Stateful mock actions (2026-11-19, Accepted)
+*Decision:* The mock keeps devices in memory and implements `POST /action-invocations`. It validates the body (`400 invalid_request`), keeps a 10-minute idempotency store (same key and body: replay; different body: `400`), and enforces version binding (`409 device_version_mismatch`) and the instance's existence and enabled state (`422 action_unknown`, `422 action_disabled`). A success raises the version, rebinds every action to it and applies the action's `_mock` effects: `result`, `status`, `enable`, `disable`, `delay_ms` and `error`. The delay applies only to the first run and comes after the action has run and been recorded, so a client timeout followed by a retry demonstrates the replay. `_mock` objects are never sent to the client. Everything else in D-081 is unchanged.

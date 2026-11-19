@@ -15,7 +15,8 @@ phases add authenticated REST device data (phase 2) and typed parameterless
 mock actions (phase 3). Input is keyboard only: the glasses' buttons report
 nothing to the host (D-096). This is a 2D HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
 
-**Current status: phase 2 complete** (see `CHANGELOG.md`). Phase 3 is next.
+**Current status: phase 3 complete** (see `CHANGELOG.md`). All planned
+phases are implemented.
 
 ## Key documents
 

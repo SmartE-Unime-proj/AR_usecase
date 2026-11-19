@@ -1,5 +1,6 @@
 #pragma once
 
+#include "actions/action_invoker.hpp"
 #include "detection/marker_tracker.hpp"
 #include "detection/selection.hpp"
 #include "hud/calibration.hpp"
@@ -8,6 +9,7 @@
 #include "network/device_directory.hpp"
 #include "network/health_monitor.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -28,6 +30,9 @@ struct SceneInputs {
     SelectionState selection;
     // Device state per confirmed marker; a missing entry counts as loading.
     std::unordered_map<MarkerId, DeviceView, MarkerIdHash> devices;
+    // Action menu of the selected device's panel (spec 10.1).
+    std::optional<std::size_t> highlighted_action;
+    std::optional<InvocationView> invocation; // Latest invocation on that device.
     AuthState auth = AuthState::Active;
     ServerState server = ServerState::Unknown;
     bool frames_fresh = true; // A frame was processed within the last second.

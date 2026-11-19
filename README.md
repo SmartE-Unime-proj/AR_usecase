@@ -4,19 +4,22 @@ BeastTagXR is a native C++23 HUD for VITURE Beast XR glasses. It detects
 AprilTags in the glasses' V4L2 camera and draws status-colored rings at their
 approximate direction on a borderless fullscreen SDL3/OpenGL window. Tags are
 resolved to devices through an authenticated REST service, and a
-center-selected tag gets a read-only device panel after a one-second dwell.
+center-selected tag gets a device panel after a one-second dwell, with a
+menu of parameterless actions invoked from the keyboard.
 
 The full design is in [docs/BeastTagXR-Specification.md](docs/BeastTagXR-Specification.md).
 
-**Status: phase 2 (REST integration).** Phase 1 covers configuration, V4L2
+**Status: phase 3 (mock actions).** Phase 1 covers configuration, V4L2
 YUV422 capture, AprilTag detection, temporal confirmation, center tracking,
 camera-to-HUD mapping, interactive calibration, center selection with
 hysteresis, dwell feedback, and structured JSON logging. Phase 2 adds the
 [device service API](docs/api.md), JWT bearer authentication from the
 environment, marker resolution and device lookup on a network worker thread,
 typed schema validation, an in-memory cache, and read-only device panels with
-loading and unavailable states. Actions (phase 3) come later. The glasses'
-buttons report nothing to the host, so input is keyboard only
+loading and unavailable states. Phase 3 adds the panel's action menu,
+idempotent version-bound action invocation, result notifications and a
+stateful mock service. The glasses' buttons report nothing to the host, so
+input is keyboard only
 ([D-096](docs/decisions.md)).
 
 ## Dependencies (Gentoo)
@@ -81,7 +84,8 @@ BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
 | V | Toggle the demonstration camera feed | |
 | Q | Quit | |
 
-Until phase 3, item navigation and Activate have nothing to act on.
+In an open panel, Up/Down select an action and Enter invokes it. Nothing is
+ever invoked by dwell.
 
 The dot at the top left pulses while camera frames are processed. Its color
 shows the device service: gray unknown, green reachable, amber unreachable or

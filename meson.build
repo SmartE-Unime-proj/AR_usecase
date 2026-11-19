@@ -23,6 +23,9 @@ threads_dep = dependency('threads')
 # parsing files (api_schema.cpp, jwt.cpp).
 # ---------------------------------------------------------------------------
 core_sources = files(
+  'src/actions/action_invoker.cpp',
+  'src/actions/action_menu.cpp',
+  'src/actions/uuid.cpp',
   'src/app/cli.cpp',
   'src/app/scene_builder.cpp',
   'src/config/config.cpp',
@@ -156,6 +159,8 @@ if doctest_dep.found()
     'unit_tests',
     files(
       'tests/unit/main.cpp',
+      'tests/unit/test_action_invoker.cpp',
+      'tests/unit/test_action_menu.cpp',
       'tests/unit/test_api_protocol.cpp',
       'tests/unit/test_api_schema.cpp',
       'tests/unit/test_calibration.cpp',
@@ -171,6 +176,7 @@ if doctest_dep.found()
       'tests/unit/test_selection.cpp',
       'tests/unit/test_text_sanitize.cpp',
       'tests/unit/test_tracker.cpp',
+      'tests/unit/test_uuid.cpp',
     ),
     dependencies: [core_dep, doctest_dep],
   )

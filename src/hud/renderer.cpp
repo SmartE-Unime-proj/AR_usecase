@@ -61,6 +61,8 @@ constexpr Color kDim{0.70f, 0.70f, 0.72f, 1.0f};
 constexpr Color kPanelBackground{0.07f, 0.07f, 0.09f, 0.94f};
 constexpr Color kBackdrop{0.0f, 0.0f, 0.0f, 0.70f};
 constexpr Color kLostColor{1.00f, 0.72f, 0.10f, 1.0f};
+constexpr Color kCommandColor{1.00f, 0.72f, 0.10f, 1.0f};
+constexpr Color kHighlight{1.0f, 1.0f, 1.0f, 0.14f};
 
 struct ColorVertex {
     float x, y;
@@ -279,15 +281,23 @@ struct Renderer::Impl {
 
     double ring_radius() const { return u(26); }
 
+    struct ActionRow {
+        double y, h; // Relative to the panel top.
+    };
+
     struct PanelLayout {
         double x, y, w, h;
-        std::vector<bool> wrapped; // Per field: value on its own line.
+        std::vector<bool> wrapped;     // Per field: value on its own line.
+        std::vector<ActionRow> action; // Per action row.
     };
 
     double panel_pad() const { return u(22); }
     // Horizontal space taken by padding and the accent bar.
     double panel_chrome() const { return 2 * panel_pad() + u(6); }
     double field_gap() const { return u(24); }
+    // Action rows: inner padding and the column for the command mark.
+    double action_pad() const { return u(6); }
+    double action_mark() const { return u(26); }
 
     // The panel grows with its content up to 90 % of the display width;
     // field rows that still do not fit put the value on the next line.
@@ -301,6 +311,10 @@ struct Renderer::Impl {
             widen(measure(FontRole::Small, p.footer).x);
         for (const SceneField& f : p.fields) {
             widen(measure(FontRole::Body, f.label).x + field_gap() + measure(FontRole::Body, f.value).x);
+        }
+        for (const SceneAction& a : p.actions) {
+            widen(action_mark() + measure(FontRole::Body, a.label).x + 2 * action_pad());
+            widen(action_mark() + measure(FontRole::Small, a.detail).x + 2 * action_pad());
         }
         PanelLayout l;
         l.w = std::min<double>(content + panel_chrome(), width * 0.9);
@@ -316,6 +330,17 @@ struct Renderer::Impl {
             const bool wrap = label.x + field_gap() + value.x > available;
             l.wrapped.push_back(wrap);
             h += (wrap ? label.y + value.y : std::max(label.y, value.y)) + u(4);
+        }
+        if (!p.actions.empty()) {
+            h += u(10);
+        }
+        for (const SceneAction& a : p.actions) {
+            double row = 2 * action_pad() + measure(FontRole::Body, a.label).y;
+            if (!a.detail.empty()) {
+                row += measure(FontRole::Small, a.detail).y;
+            }
+            l.action.push_back({h, row});
+            h += row + u(4);
         }
         if (!p.footer.empty())
             h += u(8) + measure(FontRole::Small, p.footer).y;
@@ -367,7 +392,7 @@ struct Renderer::Impl {
     void draw_center_marker(Vec2 position) {
         const Vec2 c = px(position);
         const double gap = u(6), arm = u(14), t = u(2);
-        const Color color = kDim.with_alpha(0.35f);
+        const Color color = kDim.with_alpha(0.85f);
         rect(c.x - gap - arm, c.y - t / 2, arm, t, color);
         rect(c.x + gap, c.y - t / 2, arm, t, color);
         rect(c.x - t / 2, c.y - gap - arm, t, arm, color);
@@ -426,6 +451,19 @@ struct Renderer::Impl {
     void draw_panel_background(const ScenePanel& p, const PanelLayout& l) {
         rect(l.x, l.y, l.w, l.h, kPanelBackground);
         rect(l.x, l.y, u(6), l.h, p.accent);
+        // Highlighted row: a filled band. Commands: an amber bar (spec 10.2).
+        const double left = l.x + panel_pad() + u(6) - action_pad();
+        const double w = l.w - 2 * panel_pad() - u(6) + 2 * action_pad();
+        for (std::size_t i = 0; i < p.actions.size() && i < l.action.size(); ++i) {
+            const ActionRow& r = l.action[i];
+            if (p.actions[i].highlighted) {
+                rect(left, l.y + r.y, w, r.h, kHighlight);
+            }
+            if (p.actions[i].command) {
+                const float alpha = p.actions[i].enabled ? 1.0f : 0.45f;
+                rect(left, l.y + r.y, u(4), r.h, kCommandColor.with_alpha(alpha));
+            }
+        }
         if (p.lost) {
             rect_outline(l.x, l.y, l.w, l.h, u(2), kLostColor.with_alpha(0.8f));
         }
@@ -451,6 +489,23 @@ struct Renderer::Impl {
                 const double h2 = text_at(FontRole::Body, f.value, right, y, value_color, Align::Right).y;
                 y += std::max(h1, h2) + u(4);
             }
+        }
+        for (std::size_t i = 0; i < p.actions.size() && i < l.action.size(); ++i) {
+            const SceneAction& a = p.actions[i];
+            const double top = l.y + l.action[i].y + action_pad();
+            const float alpha = a.enabled ? 1.0f : 0.45f;
+            if (a.command) {
+                text_at(FontRole::Body, "!", left + u(8), top, kCommandColor.with_alpha(alpha),
+                        Align::Center);
+            }
+            const double label_h =
+                text_at(FontRole::Body, a.label, left + action_mark(), top, kWhite.with_alpha(alpha)).y;
+            if (!a.detail.empty()) {
+                text_at(FontRole::Small, a.detail, left + action_mark(), top + label_h, a.detail_color);
+            }
+        }
+        if (!l.action.empty()) {
+            y = l.y + l.action.back().y + l.action.back().h + u(4);
         }
         if (!p.footer.empty()) {
             text_at(FontRole::Small, p.footer, left, y + u(8), kDim.with_alpha(0.8f));
