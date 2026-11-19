@@ -36,6 +36,16 @@ struct SceneField {
     bool invalid = false; // Drawn as a warning instead of a value.
 };
 
+// One row of the panel's action menu (spec 10.1-10.2).
+struct SceneAction {
+    std::string label;
+    bool command = false; // Drawn with distinct warning styling.
+    bool enabled = true;
+    bool highlighted = false;
+    std::string detail; // Invocation state or disabled reason; may be empty.
+    Color detail_color;
+};
+
 struct ScenePanel {
     std::string title;
     std::string identity;
@@ -43,6 +53,7 @@ struct ScenePanel {
     Color accent;
     bool lost = false;
     std::vector<SceneField> fields;
+    std::vector<SceneAction> actions;
     std::string footer;
 };
 

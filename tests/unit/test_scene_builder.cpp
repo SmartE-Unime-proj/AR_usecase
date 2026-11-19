@@ -320,3 +320,78 @@ TEST_CASE("calibration keeps its dimmed preview regardless of the camera feed") 
     f.in.camera_feed_brightness = 1.0;
     CHECK(required(f.build().preview).brightness == doctest::Approx(0.55));
 }
+
+namespace {
+
+void add_actions(Device& d) {
+    d.actions = {
+        {"act-1", "test.start", "Start test", ActionKind::Command, true, std::nullopt, 42},
+        {"act-2", "alarm.ack", "Acknowledge", ActionKind::Acknowledge, true, std::nullopt, 42},
+        {"act-3", "power.off", "Power off", ActionKind::Command, false, "Running", 42},
+    };
+}
+
+} // namespace
+
+TEST_CASE("a live panel lists the actions with the highlight and kinds") {
+    Fixture f;
+    add_actions(f.device);
+    f.live();
+    f.in.highlighted_action = 1;
+    const ScenePanel panel = required(f.build().panel);
+    REQUIRE(panel.actions.size() == 3);
+    CHECK(panel.actions[0].label == "Start test");
+    CHECK(panel.actions[0].command);
+    CHECK_FALSE(panel.actions[0].highlighted);
+    CHECK(panel.actions[1].highlighted);
+    CHECK_FALSE(panel.actions[1].command);
+    CHECK(panel.actions[1].enabled);
+    CHECK(panel.actions[1].detail.empty());
+    CHECK_FALSE(panel.actions[2].enabled);
+    CHECK(panel.actions[2].detail == "Running");
+    CHECK(panel.footer.find("Enter") != std::string::npos);
+}
+
+TEST_CASE("a panel without actions has no menu hint") {
+    Fixture f;
+    f.live();
+    const ScenePanel panel = required(f.build().panel);
+    CHECK(panel.actions.empty());
+    CHECK(panel.footer.find("Enter") == std::string::npos);
+}
+
+TEST_CASE("the invocation state is shown on its action row") {
+    Fixture f;
+    add_actions(f.device);
+    f.live();
+    f.in.highlighted_action = 0;
+
+    f.in.invocation = InvocationView{InvocationState::Pending, "act-1", std::nullopt, "", false};
+    ScenePanel panel = required(f.build().panel);
+    CHECK(panel.actions[0].detail == "Sending...");
+    CHECK(panel.actions[1].detail.empty());
+
+    f.in.invocation =
+        InvocationView{InvocationState::Succeeded, "act-2", ActionResultKind::Accepted, "Starting", false};
+    panel = required(f.build().panel);
+    CHECK(panel.actions[0].detail.empty());
+    CHECK(panel.actions[1].detail == "Accepted: Starting");
+
+    // A newer invocation result replaces the disabled reason.
+    f.in.invocation = InvocationView{InvocationState::Failed, "act-3", std::nullopt, "Disabled", false};
+    panel = required(f.build().panel);
+    CHECK(panel.actions[2].detail == "Failed: Disabled");
+
+    f.in.invocation = InvocationView{InvocationState::Unknown, "act-1", std::nullopt, "", true};
+    panel = required(f.build().panel);
+    CHECK(panel.actions[0].detail == "Unknown outcome - Enter to retry");
+    CHECK_FALSE(same_rgb(panel.actions[0].detail_color, panel.actions[1].detail_color));
+}
+
+TEST_CASE("unavailable panels show no actions") {
+    Fixture f;
+    add_actions(f.device);
+    f.view({DeviceViewState::Unavailable, nullptr, "device-91", "Device not found", false});
+    f.in.highlighted_action = 0;
+    CHECK(required(f.build().panel).actions.empty());
+}
