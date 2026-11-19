@@ -95,6 +95,10 @@ std::string utc_timestamp_now() {
 
 } // namespace
 
+std::string utc_timestamp() {
+    return utc_timestamp_now();
+}
+
 std::optional<Level> parse_level(std::string_view name) {
     if (name == "debug")
         return Level::Debug;

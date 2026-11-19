@@ -1,5 +1,7 @@
 #pragma once
 
+#include "actions/action_invoker.hpp"
+#include "actions/action_menu.hpp"
 #include "app/scene_builder.hpp"
 #include "capture/frame.hpp"
 #include "config/config.hpp"
@@ -10,6 +12,7 @@
 #include "network/device_directory.hpp"
 #include "network/health_monitor.hpp"
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -30,6 +33,8 @@ struct ApplicationOptions {
     // Bearer token from the environment; empty runs unauthenticated
     // (spec 12.1). Never logged.
     std::string token;
+    // JWT `sub` claim, if any, for the action audit log (spec 19.2).
+    std::string token_subject;
 };
 
 // Owns the subsystems and runs the main loop (spec 15.3): SDL events,
@@ -64,7 +69,11 @@ private:
     void handle_result(const ApiResult& result, TimePoint now);
     void handle_health_result(const ApiResult& result, TimePoint now);
     void report_auth_rejected(const ApiResult& result, TimePoint now);
+    void handle_action_result(const ApiResult& result, TimePoint now);
     void refresh_selected(TimePoint now);
+    void activate_highlighted(TimePoint now);
+    void log_action_requested(const ApiRequest& request);
+    void sync_menu();
     void log_tracker_events(const TrackerEvents& events, bool from_update);
     void notify(std::string text, TimePoint now, Color color = {1.0f, 1.0f, 1.0f, 1.0f});
     void fail(std::string message, TimePoint now);
@@ -86,6 +95,10 @@ private:
     SelectionController selection_;
     DeviceDirectory directory_;
     HealthMonitor health_;
+    ActionMenu menu_;
+    ActionInvoker actions_;
+    // Wall-clock send time per action request id, for the audit log.
+    std::unordered_map<std::uint64_t, std::string> action_sent_at_;
     MappingConfig mapping_;
     std::optional<CalibrationSession> calibration_;
     AppMode mode_ = AppMode::Hud;

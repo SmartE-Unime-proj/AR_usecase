@@ -1,5 +1,6 @@
 #include "app/application.hpp"
 
+#include "actions/uuid.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "detection/apriltag_detector.hpp"
 #include "diagnostics/log.hpp"
@@ -10,8 +11,10 @@
 #include "network/network_worker.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
+#include <random>
 #include <thread>
 
 #ifndef BTXR_VERSION
@@ -32,6 +35,7 @@ constexpr std::size_t kMaxNotifications = 3;
 
 constexpr Color kErrorColor{1.0f, 0.35f, 0.30f, 1.0f};
 constexpr Color kWarnColor{1.0f, 0.72f, 0.10f, 1.0f};
+constexpr Color kOkColor{0.30f, 0.85f, 0.40f, 1.0f};
 
 TrackerConfig tracker_config(const Config& c) {
     TrackerConfig t;
@@ -63,6 +67,33 @@ std::string_view severity_name(Severity s) {
         break;
     }
     return "unknown";
+}
+
+// A fresh idempotency key (spec 11.6). The core formats it; the shell
+// supplies the wall clock and the randomness.
+std::string new_client_request_id() {
+    const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+    std::random_device rd;
+    std::array<std::uint8_t, 10> random{};
+    for (std::uint8_t& b : random) {
+        b = static_cast<std::uint8_t>(rd());
+    }
+    return format_uuid_v7(static_cast<std::uint64_t>(unix_ms), random);
+}
+
+Color completion_color(InvocationState state) {
+    switch (state) {
+    case InvocationState::Succeeded:
+        return kOkColor;
+    case InvocationState::Failed:
+        return kErrorColor;
+    case InvocationState::Pending:
+    case InvocationState::Unknown:
+        break;
+    }
+    return kWarnColor;
 }
 
 void log_mapping(std::string_view event, const MappingConfig& m) {
@@ -245,6 +276,7 @@ void Application::loop() {
         log_tracker_events(expiry, false);
         update_selection(now);
         sync_devices(now);
+        sync_menu();
         render(now);
         log_stats(now, false);
 
@@ -277,6 +309,7 @@ void Application::handle_hud_action(InputAction action, TimePoint now) {
     case InputAction::Back:
         if (selection_.state().panel_open) {
             selection_.close_panel(now);
+            menu_.reset();
             log::info("selection", "panel_closed");
         }
         break;
@@ -295,10 +328,15 @@ void Application::handle_hud_action(InputAction action, TimePoint now) {
     case InputAction::Refresh:
         refresh_selected(now);
         break;
+    // The menu belongs to the open panel; without one these do nothing.
     case InputAction::NextItem:
+        menu_.next();
+        break;
     case InputAction::PreviousItem:
+        menu_.previous();
+        break;
     case InputAction::Activate:
-        // Action menus arrive in phase 3.
+        activate_highlighted(now);
         break;
     }
 }
@@ -461,13 +499,17 @@ void Application::sync_devices(TimePoint now) {
 }
 
 void Application::submit_requests(TimePoint now) {
-    std::vector<ApiRequest> requests = directory_.take_requests();
+    std::vector<ApiRequest> requests = actions_.take_requests();
+    std::ranges::move(directory_.take_requests(), std::back_inserter(requests));
     if (network_) {
         if (auto probe = health_.due(now, directory_.auth())) {
             requests.push_back(std::move(*probe));
         }
     }
     for (ApiRequest& request : requests) {
+        if (request.kind == ApiRequestKind::InvokeAction) {
+            log_action_requested(request);
+        }
         const std::string path = request.path();
         const std::uint64_t id = request.id;
         const std::string_view kind = to_string(request.kind);
@@ -487,6 +529,10 @@ void Application::submit_requests(TimePoint now) {
 void Application::handle_result(const ApiResult& result, TimePoint now) {
     if (result.kind == ApiRequestKind::Health) {
         handle_health_result(result, now);
+        return;
+    }
+    if (result.kind == ApiRequestKind::InvokeAction) {
+        handle_action_result(result, now);
         return;
     }
     const DirectoryUpdate update = directory_.apply(result, now);
@@ -576,6 +622,133 @@ void Application::handle_health_result(const ApiResult& result, TimePoint now) {
                 {"latency_ms", result.latency_ms}});
 }
 
+// Audit record (spec 19.2), then the result for the user, then a refresh:
+// the device version changed or may have changed, and the cached actions are
+// bound to the old one.
+void Application::handle_action_result(const ApiResult& result, TimePoint now) {
+    const std::string requested_at =
+        action_sent_at_.contains(result.request_id) ? action_sent_at_[result.request_id] : std::string();
+    action_sent_at_.erase(result.request_id);
+    const std::optional<ActionCompletion> c = actions_.apply(result, now);
+    if (!c) {
+        log::debug("network", "stale_result_ignored", {{"request_id", result.request_id}});
+        return;
+    }
+    const ApiFailure* f = result.failure();
+    const ActionInvocation& inv = c->invocation;
+    log::write(c->state == InvocationState::Succeeded ? log::Level::Info : log::Level::Warn, "action",
+               "action_completed",
+               {{"request_id", result.request_id},
+                {"subject", options_.token_subject},
+                {"device_id", c->device_id},
+                {"device_name", c->device_name},
+                {"action_id", inv.action_id},
+                {"action_instance_id", inv.action_instance_id},
+                {"client_request_id", inv.client_request_id},
+                {"site_id", inv.marker.site_id},
+                {"family", inv.marker.family},
+                {"tag_id", inv.marker.tag_id},
+                {"expected_device_version", inv.expected_device_version},
+                {"requested_at", requested_at},
+                {"outcome", to_string(c->state)},
+                {"http_status", f ? f->http_status : result.http_status},
+                {"error_code", f ? f->error_code : ""},
+                {"correlation_id", f ? f->correlation_id : ""},
+                {"failure", f ? to_string(f->kind) : ""},
+                {"detail", f ? f->detail : ""},
+                {"device_version", c->device_version},
+                {"latency_ms", result.latency_ms}});
+
+    if (f && f->kind == FailureKind::Unauthenticated) {
+        if (directory_.apply(result, now).auth_rejected) {
+            report_auth_rejected(result, now);
+        }
+        return;
+    }
+    // Names the original device, which may no longer be selected (spec 11.7).
+    notify(c->device_name + ": " + inv.action_label + " - " + c->text(), now, completion_color(c->state));
+    if (directory_.refresh(c->marker, now)) {
+        log::info("network", "refresh_requested",
+                  {{"site_id", c->marker.site_id},
+                   {"family", c->marker.family},
+                   {"tag_id", c->marker.tag_id},
+                   {"reason", "action_completed"}});
+        submit_requests(now);
+    }
+}
+
+// Explicit activation only (spec 8.3, 10.3): Enter on the highlighted row of
+// an open panel with live data.
+void Application::activate_highlighted(TimePoint now) {
+    const SelectionState& s = selection_.state();
+    const std::optional<std::size_t> index = menu_.highlighted();
+    if (!s.selected || !s.panel_open || !index) {
+        return;
+    }
+    const DeviceView view = directory_.view(*s.selected);
+    if (view.state != DeviceViewState::Live) {
+        return;
+    }
+    if (s.lost) {
+        notify("Tag lost: action not sent", now, kWarnColor);
+        return;
+    }
+    const Device& device = *view.device;
+    const Activation a = actions_.activate(*s.selected, device, *index, new_client_request_id(), now);
+    switch (a.result) {
+    case ActivateResult::Disabled:
+        notify("Action disabled: " + a.reason, now, kWarnColor);
+        return;
+    case ActivateResult::Busy:
+        notify("An action is already pending on " + device.name.value_or(device.device_id), now, kWarnColor);
+        return;
+    case ActivateResult::Sent:
+    case ActivateResult::Retried:
+        break;
+    }
+    if (a.result == ActivateResult::Retried) {
+        notify("Retrying with the same request id", now, kWarnColor);
+    }
+    submit_requests(now);
+}
+
+void Application::log_action_requested(const ApiRequest& request) {
+    if (!request.invocation) {
+        return;
+    }
+    const ActionInvocation& inv = *request.invocation;
+    const DeviceView view = directory_.view(inv.marker);
+    std::string requested_at = log::utc_timestamp();
+    log::info("action", "action_requested",
+              {{"request_id", request.id},
+               {"subject", options_.token_subject},
+               {"device_id", inv.device_id},
+               {"device_name", view.device ? view.device->name.value_or("") : ""},
+               {"action_id", inv.action_id},
+               {"action_instance_id", inv.action_instance_id},
+               {"client_request_id", inv.client_request_id},
+               {"site_id", inv.marker.site_id},
+               {"family", inv.marker.family},
+               {"tag_id", inv.marker.tag_id},
+               {"expected_device_version", inv.expected_device_version},
+               {"requested_at", requested_at}});
+    action_sent_at_[request.id] = std::move(requested_at);
+}
+
+void Application::sync_menu() {
+    const SelectionState& s = selection_.state();
+    if (!s.selected || !s.panel_open) {
+        menu_.reset();
+        return;
+    }
+    const DeviceView view = directory_.view(*s.selected);
+    if (view.state != DeviceViewState::Live) {
+        menu_.reset();
+        return;
+    }
+    menu_.sync(view.device_id, view.device->actions);
+}
+
 void Application::report_auth_rejected(const ApiResult& result, TimePoint now) {
     const ApiFailure* f = result.failure();
     log::error("auth", "authentication_rejected",
@@ -638,6 +811,13 @@ void Application::render(TimePoint now) {
     in.tracks = tracker_.confirmed_tracks();
     in.selection = selection_.state();
     in.auth = directory_.auth();
+    in.highlighted_action = menu_.highlighted();
+    if (in.selection.selected) {
+        const DeviceView view = directory_.view(*in.selection.selected);
+        if (view.state == DeviceViewState::Live) {
+            in.invocation = actions_.view(view.device_id, now);
+        }
+    }
     in.server = health_.state(now, in.auth);
     in.frames_fresh = !fatal_error_ && now - last_frame_time_ <= 1s;
     in.show_center_marker = config_.hud.show_center_marker;

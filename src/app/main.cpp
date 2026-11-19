@@ -57,12 +57,13 @@ std::string iso_time(std::int64_t unix_seconds) {
 }
 
 // Logs only non-sensitive claims, for diagnostics (spec 12.3, 12.5). The
-// service remains the only authority on whether the token is valid.
-void log_token_claims(std::string_view token) {
+// service remains the only authority on whether the token is valid. Returns
+// the subject for the action audit log (spec 19.2).
+std::string log_token_claims(std::string_view token) {
     auto claims = btxr::decode_jwt_claims(token);
     if (!claims) {
         btxr::log::info("auth", "token_not_decodable");
-        return;
+        return {};
     }
     const auto now =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -75,6 +76,7 @@ void log_token_claims(std::string_view token) {
                       {"expires_at", claims->expires_at ? iso_time(*claims->expires_at) : ""},
                       {"not_before", claims->not_before ? iso_time(*claims->not_before) : ""},
                       {"expired", expired}});
+    return claims->subject.value_or("");
 }
 
 } // namespace
@@ -130,11 +132,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "beasttagxr: %s is not set and --require-auth was given\n", kTokenVariable);
         return 2;
     }
-    if (token_present) {
-        log_token_claims(token);
-    }
+    const std::string subject = token_present ? log_token_claims(token) : std::string();
 
     btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate,
-                                              .token = token_present ? std::string(token) : std::string()});
+                                              .token = token_present ? std::string(token) : std::string(),
+                                              .token_subject = subject});
     return app.run();
 }
