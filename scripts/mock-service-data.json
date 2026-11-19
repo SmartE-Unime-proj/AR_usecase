@@ -1,5 +1,5 @@
 {
-  "_comment": "Mock device-service data (docs/api.md 9). Marker keys are site/family/tag. A device's optional \"_mock\" object adds \"delay_ms\" or replaces the body with \"raw\" text; it is never sent to the client.",
+  "_comment": "Mock device-service data (docs/api.md 9). Marker keys are site/family/tag. A device's optional \"_mock\" object adds \"delay_ms\" or replaces the body with \"raw\" text. An action's optional \"_mock\" sets its effect (see scripts/mock-service.bb). Neither is ever sent to the client.",
 
   "markers": {
     "building-a/tag36h11/0": { "device_id": "laser-cutter", "binding_version": 3 },
@@ -28,7 +28,16 @@
       "updated_at": "2026-11-09T11:40:00Z",
       "actions": [
         { "action_instance_id": "act-7f31", "action_id": "test.start", "label": "Start test",
-          "kind": "command", "enabled": true, "disabled_reason": null, "expected_device_version": 42 }
+          "kind": "command", "enabled": true, "disabled_reason": null, "expected_device_version": 42,
+          "_mock": { "result": "accepted",
+                     "status": { "code": "testing", "severity": "info", "label": "Test running" },
+                     "disable": ["act-7f31"], "enable": ["act-7f32"] } },
+        { "action_instance_id": "act-7f32", "action_id": "test.stop", "label": "Stop test",
+          "kind": "command", "enabled": false, "disabled_reason": "No test running", "expected_device_version": 42,
+          "_mock": { "status": { "code": "available", "severity": "normal", "label": "Available" },
+                     "disable": ["act-7f32"], "enable": ["act-7f31"] } },
+        { "action_instance_id": "act-7f40", "action_id": "inspection.log", "label": "Log daily inspection",
+          "kind": "acknowledge", "enabled": true, "expected_device_version": 42 }
       ]
     },
 
@@ -44,7 +53,18 @@
         { "id": "nozzle", "label": "Nozzle", "type": "float", "value": 214.5, "formatted": "214.5 C" },
         { "id": "filament", "label": "Filament left", "type": "float", "value": 0.08, "formatted": "8 %" }
       ],
-      "updated_at": "2026-11-09T11:38:12.500+01:00"
+      "updated_at": "2026-11-09T11:38:12.500+01:00",
+      "actions": [
+        { "action_instance_id": "pr-1", "action_id": "filament.request", "label": "Request filament",
+          "kind": "acknowledge", "enabled": true, "expected_device_version": 8,
+          "_mock": { "delay_ms": 5000, "result": "accepted",
+                     "status": { "code": "filament_ordered", "severity": "info", "label": "Filament ordered" },
+                     "disable": ["pr-1"] } },
+        { "action_instance_id": "pr-2", "action_id": "print.pause", "label": "Pause print",
+          "kind": "command", "enabled": true, "expected_device_version": 8,
+          "_mock": { "error": { "status": 409, "code": "device_state_conflict",
+                                "message": "Printer is changing layers; try again" } } }
+      ]
     },
 
     "compressor": {
@@ -58,6 +78,15 @@
           "minimum": 0.0, "maximum": 10.0 },
         { "id": "running", "label": "Running", "type": "boolean", "value": true },
         { "id": "hours", "label": "Operating hours", "type": "integer", "value": "many" }
+      ],
+      "actions": [
+        { "action_instance_id": "cmp-ack", "action_id": "alarm.ack", "label": "Acknowledge alarm",
+          "kind": "acknowledge", "enabled": true, "expected_device_version": 3,
+          "_mock": { "status": { "code": "overpressure_ack", "severity": "warning", "label": "Overpressure (ack)" },
+                     "disable": ["cmp-ack"] } },
+        { "action_instance_id": "cmp-purge", "action_id": "purge.start", "label": "Start purge cycle",
+          "kind": "command", "enabled": false, "disabled_reason": "Pressure too high",
+          "expected_device_version": 3 }
       ]
     },
 
