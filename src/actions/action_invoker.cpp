@@ -116,16 +116,19 @@ std::optional<ActionCompletion> ActionInvoker::apply(const ApiResult& result, Ti
         return std::nullopt;
     }
     auto it = entries_.find(result.device_id);
-    if (it == entries_.end() || it->second.pending != result.request_id || !it->second.invocation) {
+    if (it == entries_.end()) {
         return std::nullopt;
     }
     Entry& e = it->second;
+    if (e.pending != result.request_id || !e.invocation) {
+        return std::nullopt;
+    }
     e.pending = 0;
     e.last_used = now;
 
     ActionCompletion c;
     c.invocation = *e.invocation;
-    c.marker = e.invocation->marker;
+    c.marker = c.invocation.marker;
     c.device_id = result.device_id;
     c.device_name = e.device_name;
     if (const auto* ok = std::get_if<ActionResult>(&result.outcome)) {

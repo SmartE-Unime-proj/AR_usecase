@@ -29,6 +29,12 @@ Device device(std::string id = "device-91", std::int64_t version = 42) {
     return d;
 }
 
+// REQUIRE stops the test case; value_or keeps the access checked.
+ActionInvocation invocation_of(const ApiRequest& r) {
+    REQUIRE(r.invocation.has_value());
+    return r.invocation.value_or(ActionInvocation{});
+}
+
 ApiRequest only_request(ActionInvoker& invoker) {
     auto requests = invoker.take_requests();
     REQUIRE(requests.size() == 1);
@@ -43,10 +49,10 @@ ApiResult success(const ApiRequest& request, ActionResultKind kind = ActionResul
     r.marker = request.marker;
     r.device_id = request.device_id;
     r.http_status = 200;
-    r.outcome = ActionResult{request.invocation->client_request_id,
+    r.outcome = ActionResult{invocation_of(request).client_request_id,
                              request.device_id,
                              std::move(name),
-                             request.invocation->action_id,
+                             invocation_of(request).action_id,
                              kind,
                              43,
                              "starting",
@@ -91,13 +97,12 @@ TEST_CASE("activation builds a version-bound POST with the given request id") {
     CHECK(r.id >= ActionInvoker::kFirstRequestId);
     CHECK(r.device_id == "device-91");
     CHECK(r.marker == marker());
-    REQUIRE(r.invocation);
-    CHECK(r.invocation->action_instance_id == "act-1");
-    CHECK(r.invocation->action_id == "test.start");
-    CHECK(r.invocation->action_label == "Start test");
-    CHECK(r.invocation->expected_device_version == 42);
-    CHECK(r.invocation->client_request_id == "uuid-1");
-    CHECK(r.invocation->marker == marker());
+    CHECK(invocation_of(r).action_instance_id == "act-1");
+    CHECK(invocation_of(r).action_id == "test.start");
+    CHECK(invocation_of(r).action_label == "Start test");
+    CHECK(invocation_of(r).expected_device_version == 42);
+    CHECK(invocation_of(r).client_request_id == "uuid-1");
+    CHECK(invocation_of(r).marker == marker());
 
     const auto v = viewed(invoker.view("device-91", t0));
     CHECK(v.state == InvocationState::Pending);
@@ -111,7 +116,7 @@ TEST_CASE("the expected version comes from the action, not the device") {
     d.actions[1].expected_device_version = 40;
     ActionInvoker invoker;
     invoker.activate(marker(), d, 1, "uuid-1", t0);
-    CHECK(only_request(invoker).invocation->expected_device_version == 40);
+    CHECK(invocation_of(only_request(invoker)).expected_device_version == 40);
 }
 
 TEST_CASE("disabled actions send nothing and report their reason") {
@@ -213,14 +218,14 @@ TEST_CASE("a retry after an unknown outcome resends the original body") {
     const ApiRequest retry = only_request(invoker);
     CHECK(retry.id != first.id);
     CHECK(retry.body() == first.body());
-    CHECK(retry.invocation->client_request_id == "uuid-1");
-    CHECK(retry.invocation->expected_device_version == 42);
+    CHECK(invocation_of(retry).client_request_id == "uuid-1");
+    CHECK(invocation_of(retry).expected_device_version == 42);
 
     const auto c = completed(invoker.apply(success(retry), t0 + 6s));
     CHECK(c.state == InvocationState::Succeeded);
     // The retry is spent: the next activation is new.
     invoker.activate(marker(), device("device-91", 43), 0, "uuid-3", t0 + 7s);
-    CHECK(only_request(invoker).invocation->client_request_id == "uuid-3");
+    CHECK(invocation_of(only_request(invoker)).client_request_id == "uuid-3");
 }
 
 TEST_CASE("another action or ten minutes drop the retry") {
@@ -229,10 +234,10 @@ TEST_CASE("another action or ten minutes drop the retry") {
     invoker.apply(failure(only_request(invoker), FailureKind::Timeout), t0);
     invoker.activate(marker(), device(), 1, "uuid-2", t0 + 1s);
     const ApiRequest other = only_request(invoker);
-    CHECK(other.invocation->client_request_id == "uuid-2");
+    CHECK(invocation_of(other).client_request_id == "uuid-2");
     invoker.apply(success(other), t0 + 2s);
     invoker.activate(marker(), device(), 0, "uuid-3", t0 + 3s);
-    CHECK(only_request(invoker).invocation->client_request_id == "uuid-3");
+    CHECK(invocation_of(only_request(invoker)).client_request_id == "uuid-3");
 
     ActionInvoker later;
     later.activate(marker(), device(), 0, "uuid-1", t0);
@@ -241,7 +246,7 @@ TEST_CASE("another action or ten minutes drop the retry") {
     CHECK_FALSE(viewed(later.view("device-91", t0 + 10min)).retry_available);
     CHECK(viewed(later.view("device-91", t0 + 10min)).text() == "Unknown outcome");
     CHECK(later.activate(marker(), device(), 0, "uuid-2", t0 + 10min).result == ActivateResult::Sent);
-    CHECK(only_request(later).invocation->client_request_id == "uuid-2");
+    CHECK(invocation_of(only_request(later)).client_request_id == "uuid-2");
 }
 
 TEST_CASE("stale and foreign results are ignored") {
