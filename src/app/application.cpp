@@ -188,7 +188,7 @@ bool Application::initialize() {
     }
     window_ = std::move(*window);
 
-    auto renderer = Renderer::create(config_.hud.font, config_.hud.ui_scale);
+    auto renderer = Renderer::create(config_.hud.font, config_.hud.fallback_font, config_.hud.ui_scale);
     if (!renderer) {
         log::error("hud", "renderer_failed", {{"error", renderer.error()}});
         std::fprintf(stderr, "beasttagxr: %s\n", renderer.error().c_str());
@@ -197,6 +197,7 @@ bool Application::initialize() {
     renderer_ = std::move(*renderer);
     log::info("hud", "renderer_ready",
               {{"font", renderer_->font_path()},
+               {"fallback_font", renderer_->fallback_font_path()},
                {"ui_scale", config_.hud.ui_scale},
                {"display", window_->display_name()}});
 

@@ -93,8 +93,9 @@ affects only the requested resource.
 ### 3.2 Strings and limits
 
 "Characters" means Unicode code points. Text the client displays is also
-limited to its HUD repertoire (spec 16): unsupported characters are shown as
-`?`. The service SHOULD send text in Latin script.
+limited to its HUD repertoire (spec 16): Latin script is always shown, other
+symbols only when the HUD's fonts have them (D-104), and unsupported
+characters are shown as `?`. The service SHOULD send text in Latin script.
 
 | Item | Limit | When exceeded |
 |---|---:|---|

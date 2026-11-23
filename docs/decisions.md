@@ -161,7 +161,7 @@ owner's confirmation).
 ### D-063 — Phase 1 panel content (2026-11-10, Superseded by D-065)
 *Decision:* With no device service, every mark uses the `unknown` (gray) severity. After dwell, the panel shows "Tag N", the scoped identity, the status "No device data" or "LOST", the center distance, the decision margin, the camera position, and the footer "Device service not connected (phase 1)". Lost marks use a dashed ring and a "LOST" label in amber.
 
-### D-064 — HUD text repertoire (2026-11-10, Accepted)
+### D-064 — HUD text repertoire (2026-11-10, Superseded by D-104)
 *Decision:* Text is sanitized to printable ASCII plus U+00A0–U+017F. Invalid UTF-8, control characters and other code points become `?`. Text is truncated with `...` (at 200 code points in the renderer).
 
 ### D-065 — Phase 2 marks and panel (2026-11-10, Accepted)
@@ -278,6 +278,13 @@ owner's confirmation).
 
 ### D-103 — Action feedback and audit log (2026-11-19, Accepted)
 *Decision:* The action row shows the latest invocation state of the selected device: `Sending...`, `Accepted: <state label>`, `Done: <state label>`, `Failed: <message>`, or `Unknown outcome - Enter to retry`. That text replaces the disabled reason on that row. Every completed invocation also posts a notification naming the device (owner's choice; spec 11.7 requires it when the user has moved on). Command rows carry an amber bar and a `!` mark (spec 10.2). The audit log (component `action`, spec 19.2) writes `action_requested` when a request is submitted and `action_completed` when it ends. Both records carry the JWT subject (passed from `main` after decoding the claims), the device, the action and instance ids, `client_request_id`, the scoped marker and the wall-clock request time. `action_completed` adds the HTTP status, error code, correlation id, resulting device version and latency. The token is never logged.
+
+### D-104 — Font-aware HUD text and a fallback font (2026-11-19, Accepted)
+*Context:* D-064 limited HUD text to printable ASCII and U+00A0–U+017F, so symbols a service sends in formatted values, such as ✓ (U+2713) or ☕ (U+2615), showed as `?`. The default font, Fira Sans, has neither glyph. The owner asked to widen the repertoire with a fallback font.
+*Decision:* Restricted Latin stays the guaranteed repertoire (spec 16). Beyond it, `sanitize_hud_text` keeps a code point when a glyph check says the font can draw it. The check is a parameter, so the sanitizer stays in the pure core; `TextRenderer` passes `TTF_FontHasGlyph`, which also searches fallback fonts. Controls, zero-width and directional formatting characters, combining marks, private-use code points, noncharacters and tag characters are always `?`, even when the font maps them, so a service cannot hide, reorder or disguise text. The emoji and text presentation selectors U+FE0E and U+FE0F are dropped and not counted, because they commonly follow symbols such as U+2615. Truncation now handles 3- and 4-byte UTF-8.
+`hud.fallback_font` names a font for glyphs the main font lacks. Empty searches the usual DejaVu Sans paths and runs without a fallback if none exists; `"none"` disables it; an explicit path that cannot be opened is a startup error, like `hud.font`. A fallback equal to the main font is skipped.
+SDL_ttf requirements, found by experiment with SDL_ttf 3.2.2: each role needs its own fallback font object at the same size; the fallback must be attached before the first render (earlier lookups stay cached as missing); and on resize the fallback must be resized before the main font, otherwise the main font caches the fallback's old metrics.
+*Consequences:* What renders depends on the installed fonts; `renderer_ready` logs both paths. Colour emoji are not supported: neither font is a colour font, and a 4-byte emoji only renders if a font has a monochrome glyph for it.
 
 ## Tooling
 

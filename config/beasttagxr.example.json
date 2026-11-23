@@ -45,6 +45,7 @@
     "fullscreen": true,
     "hide_cursor": true,
     "font": "",
+    "fallback_font": "",
     "show_center_marker": true,
     "show_safe_area": true,
     "camera_feed": false,

@@ -52,6 +52,9 @@ struct HudConfig {
     bool hide_cursor = true;
     // Empty selects the first available font from a built-in search list.
     std::string font;
+    // Font for glyphs the main font lacks (D-104). Empty searches for DejaVu
+    // Sans; "none" disables the fallback.
+    std::string fallback_font;
     // Orientation aids (D-067, D-068).
     bool show_center_marker = true;
     bool show_safe_area = true;

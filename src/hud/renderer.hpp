@@ -16,8 +16,8 @@ namespace btxr {
 class Renderer {
 public:
     // Requires a current OpenGL context. `ui_scale` is applied at startup.
-    static std::expected<std::unique_ptr<Renderer>, std::string> create(const std::string& font_path,
-                                                                        double ui_scale);
+    static std::expected<std::unique_ptr<Renderer>, std::string>
+    create(const std::string& font_path, const std::string& fallback_font_path, double ui_scale);
     ~Renderer();
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
@@ -28,6 +28,7 @@ public:
     void render(const Scene& scene, int width_px, int height_px);
 
     const std::string& font_path() const;
+    const std::string& fallback_font_path() const;
 
 private:
     struct Impl;
