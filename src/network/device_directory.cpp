@@ -35,7 +35,41 @@ DeviceView unavailable(std::string reason, std::string device_id = {}) {
 } // namespace
 
 DeviceDirectory::DeviceDirectory(DirectoryConfig config, bool token_present)
-    : config_(config), auth_(token_present ? AuthState::Active : AuthState::Missing) {}
+    : config_(config), auth_(!token_present          ? AuthState::Missing
+                             : config.reauthenticate ? AuthState::Authenticating
+                                                     : AuthState::Active) {}
+
+void DeviceDirectory::clear() {
+    bindings_.clear();
+    devices_.clear();
+    queued_.clear();
+}
+
+void DeviceDirectory::set_auth(AuthState state) {
+    if (state == AuthState::Rejected && auth_ != AuthState::Rejected) {
+        clear();
+    }
+    auth_ = state;
+}
+
+void DeviceDirectory::forget(const ApiResult& result) {
+    if (result.kind == ApiRequestKind::ResolveMarker) {
+        auto it = bindings_.find(result.marker);
+        if (it != bindings_.end() && it->second.pending == result.request_id) {
+            bindings_.erase(it);
+        }
+        return;
+    }
+    auto it = devices_.find(result.device_id);
+    if (it == devices_.end() || it->second.pending != result.request_id) {
+        return;
+    }
+    if (it->second.device) {
+        it->second.pending = 0; // Keep the data; the refresh is simply lost.
+    } else {
+        devices_.erase(it);
+    }
+}
 
 void DeviceDirectory::resolve(const MarkerId& marker, BindingEntry& entry) {
     entry.pending = next_id_++;
@@ -124,18 +158,25 @@ std::vector<ApiRequest> DeviceDirectory::take_requests() {
 
 DirectoryUpdate DeviceDirectory::apply(const ApiResult& result, TimePoint now) {
     DirectoryUpdate update;
-    if (auth_ != AuthState::Active) {
+    if (auth_ == AuthState::Missing || auth_ == AuthState::Rejected) {
         update.stale = true;
         return update;
     }
     const ApiFailure* failure = result.failure();
     if (failure && failure->kind == FailureKind::Unauthenticated) {
+        if (config_.reauthenticate) {
+            // Keep the data and request again once the new login succeeds.
+            forget(result);
+            if (auth_ == AuthState::Active) {
+                auth_ = AuthState::Authenticating;
+                update.auth_lost = true;
+            }
+            return update;
+        }
         // The token is no longer accepted: hide every sensitive value and stop
         // issuing requests (spec 12.2).
         auth_ = AuthState::Rejected;
-        bindings_.clear();
-        devices_.clear();
-        queued_.clear();
+        clear();
         update.auth_rejected = true;
         return update;
     }

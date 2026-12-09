@@ -2,13 +2,16 @@
 
 #include "network/http_client.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
 namespace btxr {
 
-NetworkWorker::NetworkWorker(std::unique_ptr<HttpClient> client)
-    : client_(std::move(client)), thread_([this] { run(); }) {}
+NetworkWorker::NetworkWorker(std::unique_ptr<HttpClient> client, std::unique_ptr<HttpClient> auth_client,
+                             ProtocolContext context, std::optional<KeystoneCredentials> credentials)
+    : client_(std::move(client)), auth_client_(std::move(auth_client)), context_(std::move(context)),
+      credentials_(std::move(credentials)), thread_([this] { run(); }) {}
 
 NetworkWorker::~NetworkWorker() {
     {
@@ -50,15 +53,38 @@ void NetworkWorker::run() {
             queue_.pop_front();
         }
         const auto start = std::chrono::steady_clock::now();
-        const HttpOutcome outcome = request.method() == HttpMethod::Post
-                                        ? client_->post(request.path(), request.body(), stop_)
-                                        : client_->get(request.path(), stop_);
-        ApiResult result = interpret_response(request, outcome);
+        ApiResult result = request.kind == ApiRequestKind::Login ? login(request) : perform(request);
         result.latency_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         std::lock_guard lock(mutex_);
         results_.push_back(std::move(result));
     }
+}
+
+ApiResult NetworkWorker::perform(const ApiRequest& request) {
+    const std::string path = request_path(request, context_.protocol);
+    const HttpOutcome outcome = request_method(request) == HttpMethod::Post
+                                    ? client_->post(path, request_body(request, context_.protocol), stop_)
+                                    : client_->get(path, stop_);
+    return interpret_response(request, outcome, context_);
+}
+
+// Keystone login (docs/api-s4t.md 2). The token goes straight into the Twin
+// API client; the result carries only what may be logged.
+ApiResult NetworkWorker::login(const ApiRequest& request) {
+    if (!auth_client_ || !credentials_) {
+        return local_failure(request, FailureKind::Transport, "Login is not configured");
+    }
+    HttpOutcome outcome = auth_client_->post(request_path(request, context_.protocol),
+                                             serialize_keystone_login(*credentials_), stop_);
+    ApiResult result = interpret_response(request, outcome, context_);
+    if (outcome && outcome->subject_token) {
+        if (std::holds_alternative<LoginResult>(result.outcome)) {
+            client_->set_token(*outcome->subject_token);
+        }
+        std::fill(outcome->subject_token->begin(), outcome->subject_token->end(), '\0');
+    }
+    return result;
 }
 
 } // namespace btxr

@@ -35,6 +35,15 @@ struct ApiError {
     std::string correlation_id;
 };
 
+// Number of code points in valid UTF-8.
+std::size_t code_points(std::string_view s);
+// The first `max` code points of valid UTF-8.
+std::string truncate_code_points(std::string s, std::size_t max);
+// RFC 3339 date-time: YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM).
+bool is_rfc3339(std::string_view s);
+// Shortest readable form of a number for the HUD ("%.6g").
+std::string format_number(double v);
+
 // device_id and action_instance_id: [A-Za-z0-9._-]{1,64}.
 bool is_valid_device_id(std::string_view id);
 // action_id, status code and field id: [a-z][a-z0-9_.-]{0,63}.

@@ -51,21 +51,38 @@ struct HttpClient::Impl {
     bool too_large = false;
     const std::atomic<bool>* cancel = nullptr;
 
-    bool configure(cpr::Session& s, const std::string& bearer_token, bool json_body);
+    bool configure(cpr::Session& s, const std::string& token, bool json_body);
+    cpr::Header headers(const std::string& token, bool json_body) const;
     HttpOutcome perform(cpr::Session& s, std::string_view path, const std::atomic<bool>& cancel, bool post);
 };
 
-bool HttpClient::Impl::configure(cpr::Session& s, const std::string& bearer_token, bool json_body) {
+cpr::Header HttpClient::Impl::headers(const std::string& token, bool json_body) const {
+    cpr::Header h{{"Accept", "application/json"}};
+    if (!token.empty()) {
+        switch (config.token_header) {
+        case TokenHeader::Bearer:
+            h.emplace("Authorization", "Bearer " + token);
+            break;
+        case TokenHeader::XAuthToken:
+            h.emplace("X-Auth-Token", token);
+            break;
+        case TokenHeader::None:
+            break;
+        }
+    }
+    if (json_body) {
+        h.emplace("Content-Type", "application/json");
+    }
+    return h;
+}
+
+bool HttpClient::Impl::configure(cpr::Session& s, const std::string& token, bool json_body) {
     const HttpClientConfig& cfg = config;
     Impl* self = this; // Stable: Impl is heap-allocated and never moved.
 
     // The token lives only in the session's headers; it is never logged and,
     // because redirects are refused, never sent to another URL.
-    cpr::Header headers{{"Authorization", "Bearer " + bearer_token}, {"Accept", "application/json"}};
-    if (json_body) {
-        headers.emplace("Content-Type", "application/json");
-    }
-    s.SetHeader(headers);
+    s.SetHeader(headers(token, json_body));
     s.SetUserAgent(cpr::UserAgent{cfg.user_agent});
     s.SetTimeout(cpr::Timeout{std::chrono::milliseconds(cfg.timeout_ms)});
     s.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::milliseconds(cfg.timeout_ms)});
@@ -109,15 +126,21 @@ HttpOutcome HttpClient::Impl::perform(cpr::Session& s, std::string_view path,
     if (r.error.code != cpr::ErrorCode::OK) {
         return std::unexpected(TransportError{classify(r.error.code, too_large), r.error.message});
     }
-    return HttpResponse{r.status_code, std::move(body)};
+    HttpResponse response{r.status_code, std::move(body)};
+    if (config.capture_subject_token) {
+        if (auto it = r.header.find("X-Subject-Token"); it != r.header.end()) {
+            response.subject_token = it->second;
+        }
+    }
+    return response;
 }
 
 std::expected<std::unique_ptr<HttpClient>, std::string> HttpClient::create(HttpClientConfig config,
-                                                                           const std::string& bearer_token) {
+                                                                           const std::string& token) {
     auto impl = std::make_unique<Impl>();
     impl->config = std::move(config);
-    if (!impl->configure(impl->get_session, bearer_token, false) ||
-        !impl->configure(impl->post_session, bearer_token, true)) {
+    if (!impl->configure(impl->get_session, token, false) ||
+        !impl->configure(impl->post_session, token, true)) {
         return std::unexpected(std::string("libcurl does not support a required option (need >= 7.85)"));
     }
     return std::unique_ptr<HttpClient>(new HttpClient(std::move(impl)));
@@ -132,7 +155,15 @@ HttpOutcome HttpClient::get(std::string_view path, const std::atomic<bool>& canc
 
 HttpOutcome HttpClient::post(std::string_view path, std::string json_body, const std::atomic<bool>& cancel) {
     impl_->post_session.SetBody(cpr::Body{std::move(json_body)});
-    return impl_->perform(impl_->post_session, path, cancel, true);
+    HttpOutcome outcome = impl_->perform(impl_->post_session, path, cancel, true);
+    // A login body holds the password: do not keep it in the session.
+    impl_->post_session.SetBody(cpr::Body{});
+    return outcome;
+}
+
+void HttpClient::set_token(const std::string& token) {
+    impl_->get_session.SetHeader(impl_->headers(token, false));
+    impl_->post_session.SetHeader(impl_->headers(token, true));
 }
 
 } // namespace btxr

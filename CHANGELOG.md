@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The default device-service protocol is now S4T. Configurations for the
+  original service need `"network": {"protocol": "btxr"}` (D-106).
+
 ### Added
 
+- S4T backend support, now the default protocol (`network.protocol`,
+  `docs/api-s4t.md`, D-106 to D-109):
+  - Keystone password login with `BEASTTAGXR_USERNAME` and
+    `BEASTTAGXR_PASSWORD`, automatic renewal before expiry and after a `401`,
+    and a "Logging in..." indicator. Wrong credentials stop requests as before.
+  - Markers resolve through `GET /twin/by-short-id/{site_id}/{tag_id}`; twins
+    show reported values, `reported -> desired` while pending, and a ring
+    color from the property states.
+  - Actions are presets per twin profile (`network.s4t_actions`) that set
+    desired values with `POST /twin/{uuid}/desired`.
+  - New keys `network.protocol`, `network.auth_url`, `network.keystone.*` and
+    `network.s4t_actions`.
 - Mock service flavors (D-105): `scripts/mock-service.bb` now imitates the
   S4T backend by default (Keystone login on port 5001, Twin API on port 8892,
   data in `scripts/mock-s4t-data.json`). The previous API is available with

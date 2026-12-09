@@ -20,11 +20,12 @@ Device device(std::string id = "device-91", std::int64_t version = 42) {
     d.device_id = std::move(id);
     d.version = version;
     d.name = "Laser Cutter";
-    DeviceAction start{"act-1", "test.start", "Start test", ActionKind::Command, true, std::nullopt, version};
+    DeviceAction start{"act-1", "test.start", "Start test", ActionKind::Command,
+                       true,    std::nullopt, version,      {}};
     DeviceAction ack{"act-2", "alarm.ack",  "Acknowledge", ActionKind::Acknowledge,
-                     true,    std::nullopt, version};
-    DeviceAction off{"act-3", "power.off", "Power off", ActionKind::Command, false, "Running", version};
-    DeviceAction silent{"act-4", "x.y", "Silent", ActionKind::Command, false, std::nullopt, version};
+                     true,    std::nullopt, version,       {}};
+    DeviceAction off{"act-3", "power.off", "Power off", ActionKind::Command, false, "Running", version, {}};
+    DeviceAction silent{"act-4", "x.y", "Silent", ActionKind::Command, false, std::nullopt, version, {}};
     d.actions = {start, ack, off, silent};
     return d;
 }
@@ -217,7 +218,7 @@ TEST_CASE("a retry after an unknown outcome resends the original body") {
     CHECK(a.result == ActivateResult::Retried);
     const ApiRequest retry = only_request(invoker);
     CHECK(retry.id != first.id);
-    CHECK(retry.body() == first.body());
+    CHECK(request_body(retry, Protocol::Btxr) == request_body(first, Protocol::Btxr));
     CHECK(invocation_of(retry).client_request_id == "uuid-1");
     CHECK(invocation_of(retry).expected_device_version == 42);
 

@@ -5,11 +5,14 @@
 // from the configuration file.
 
 #include "hud/mapping.hpp"
+#include "model/device.hpp"
 #include "model/types.hpp"
 
 #include <expected>
+#include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace btxr {
@@ -63,8 +66,39 @@ struct HudConfig {
     double camera_feed_brightness = 0.8;
 };
 
+// Device-service protocol (D-106): S4T (Keystone + Twin API, docs/api-s4t.md)
+// or the original contract (docs/api.md).
+enum class Protocol { S4t, Btxr };
+
+std::string_view to_string(Protocol protocol);
+
+// Non-secret Keystone login settings. The user name and password come from
+// the environment (spec 12.1).
+struct KeystoneConfig {
+    std::string user_domain = "Default";
+    std::string project; // Required to log in.
+    std::string project_domain = "Default";
+    int relogin_margin_s = 60; // Log in again this long before the token expires.
+};
+
+// A parameterless HUD action that sets fixed desired values on an S4T twin
+// (D-109). Values are kept sorted by property name.
+struct S4tActionPreset {
+    std::string action_id;
+    std::string label;
+    ActionKind kind = ActionKind::Command;
+    std::vector<std::pair<std::string, FieldValue>> set;
+};
+
 struct NetworkConfig {
+    Protocol protocol = Protocol::S4t;
+    // Twin API (s4t) or device service (btxr).
     std::string base_url = "https://example.invalid";
+    // Keystone identity API including the version, like OS_AUTH_URL (s4t only).
+    std::string auth_url = "https://example.invalid/v3";
+    KeystoneConfig keystone;
+    // Twin profile -> presets (s4t only).
+    std::map<std::string, std::vector<S4tActionPreset>> s4t_actions;
     int request_timeout_ms = 3000;
     int health_interval_ms = 10000; // GET /health probe period (D-094).
     int maximum_response_bytes = 65536;

@@ -1,10 +1,13 @@
 #pragma once
 
-// Network worker thread (spec 15.3-15.4). Owns the HTTP client, takes
+// Network worker thread (spec 15.3-15.4). Owns the HTTP clients, takes
 // requests from a bounded queue, and publishes immutable, identity-tagged
-// results for the main loop to apply.
+// results for the main loop to apply. For S4T it also performs the Keystone
+// login and keeps the token and the credentials: neither ever leaves this
+// thread (D-107).
 
 #include "network/api_protocol.hpp"
+#include "network/s4t_schema.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -13,6 +16,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -24,7 +28,9 @@ class NetworkWorker {
 public:
     static constexpr std::size_t kQueueCapacity = 16;
 
-    explicit NetworkWorker(std::unique_ptr<HttpClient> client);
+    // `auth_client` and `credentials` are for S4T logins; btxr passes neither.
+    NetworkWorker(std::unique_ptr<HttpClient> client, std::unique_ptr<HttpClient> auth_client,
+                  ProtocolContext context, std::optional<KeystoneCredentials> credentials);
     // Cancels the request in progress and joins the thread.
     ~NetworkWorker();
     NetworkWorker(const NetworkWorker&) = delete;
@@ -40,8 +46,13 @@ public:
 
 private:
     void run();
+    ApiResult perform(const ApiRequest& request);
+    ApiResult login(const ApiRequest& request);
 
     std::unique_ptr<HttpClient> client_;
+    std::unique_ptr<HttpClient> auth_client_;
+    const ProtocolContext context_;
+    std::optional<KeystoneCredentials> credentials_;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<ApiRequest> queue_;

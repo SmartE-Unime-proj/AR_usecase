@@ -170,7 +170,8 @@ Options:
       --log-level LEVEL    debug, info, warn, or error
       --base-url URL       Device service base URL (network.base_url)
       --dev-network        Allow plain HTTP or unverified TLS to a loopback host
-      --require-auth       Fail at startup if BEASTTAGXR_TOKEN is not set
+      --require-auth       Fail at startup without credentials: BEASTTAGXR_USERNAME and
+                           BEASTTAGXR_PASSWORD (s4t), or BEASTTAGXR_TOKEN (btxr)
 
 Diagnostics:
       --list-formats       List the camera's YUV422 modes and exit

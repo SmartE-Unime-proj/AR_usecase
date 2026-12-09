@@ -139,6 +139,40 @@ otherwise, run
 - [ ] The real service answers `GET /health`; the dot is green
 - [ ] A redirecting endpoint is reported as "Redirect rejected" and is not followed
 
+## S4T backend (D-106 to D-109)
+
+Start the S4T mock: `scripts/mock-service.bb` (Keystone on 5001, Twin API on
+8892). Unless stated otherwise, run
+`BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/videoN`.
+
+### Login
+
+- [ ] `credentials_status` logs presence only; `login_succeeded` logs user `glasses`, the project id, roles and `expires_at`; a "Logged in as glasses" notification appears
+- [ ] `grep gAAAA` and `grep glasses-dev` over the client log find nothing
+- [ ] Without the variables: `network_disabled` `no_credentials`, the indicator asks for `BEASTTAGXR_USERNAME`, and the status dot is amber
+- [ ] `BEASTTAGXR_PASSWORD=wrong`: `authentication_rejected`, "Login rejected", no panels, the indicator says to check the credentials and restart
+- [ ] Credentials without `network.keystone.project`: startup exits with status 2
+- [ ] Mock started after the client: "Logging in..." until the mock is up, then the login succeeds within about 30 s
+- [ ] `scripts/mock-service.bb --token-ttl 90`: a second `login_succeeded` follows about 45 s after the first, with no gap in the data
+- [ ] `curl -X POST http://127.0.0.1:5001/mock/revoke-all` with a panel open: the next request logs `token_rejected`, "Logging in..." shows briefly, the panel stays, and the data reloads after the new login
+
+### Twins
+
+- [ ] Tag 0 (cnc-mill-01): blue ring, status "Pending", "Spindle speed setpoint rpm 1500 -> 1800 rpm"; after about 30 s and `R`, "1800 rpm" and a green ring "In sync"
+- [ ] Tag 3 resolves to the same twin; the mock logs one `/status` request for both
+- [ ] Tag 1 (printer-3d): green, "In sync"
+- [ ] Tag 2 (compressor): amber ring, "Unconfirmed", "Pressure bar 6.5 -> 8 bar"
+- [ ] Tag 7 (notice-board): read-only; its preset is disabled with "Read-only twin"
+- [ ] Tag 4: "Unavailable", reason "no twin with this short id"
+- [ ] Tag 5: loading, then "Service timed out"; tag 6: "Invalid service response"
+
+### Actions
+
+- [ ] Tag 0, "Coolant off": `Accepted: Pending`, then after `R` a few seconds later "Coolant on No" and "In sync" again (unless the spindle is still pending)
+- [ ] Tag 0, "Spindle 3500 rpm" is disabled with "Out of range: spindle_speed_setpoint_rpm"
+- [ ] Tag 2, "Stop": accepted; the property shows `Yes -> No` and never converges (the mock has no convergence for it)
+- [ ] The audit log's `subject` is `glasses`
+
 ## Phase 3: mock actions
 
 Same setup as phase 2. The mock keeps device state in memory, so restart it

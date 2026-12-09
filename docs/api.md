@@ -19,6 +19,9 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 A reference mock implementation is [`scripts/mock-service.bb`](../scripts/mock-service.bb)
 (§9).
 
+> This contract is the `"btxr"` protocol. The default protocol is S4T
+> (`network.protocol: "s4t"`), described in [`api-s4t.md`](api-s4t.md) (D-106).
+
 ---
 
 ## 1. Transport
@@ -487,7 +490,7 @@ release.
 
 ## 9. Mock service
 
-`scripts/mock-service.bb` implements §4, §5, §6 and §10 over plain HTTP on the
+`scripts/mock-service.bb --flavor btxr` implements §4, §5, §6 and §10 over plain HTTP on the
 loopback interface, for development and the demo checklist:
 
 ```sh

@@ -53,7 +53,16 @@
   },
 
   "network": {
+    "protocol": "s4t",
     "base_url": "https://example.invalid",
+    "auth_url": "https://example.invalid/v3",
+    "keystone": {
+      "user_domain": "Default",
+      "project": "",
+      "project_domain": "Default",
+      "relogin_margin_s": 60
+    },
+    "s4t_actions": {},
     "request_timeout_ms": 3000,
     "health_interval_ms": 10000,
     "maximum_response_bytes": 65536,

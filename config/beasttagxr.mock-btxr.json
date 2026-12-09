@@ -16,6 +16,7 @@
   },
 
   "network": {
+    "protocol": "btxr",
     "base_url": "http://127.0.0.1:8765",
     "development_mode": true,
     "request_timeout_ms": 3000

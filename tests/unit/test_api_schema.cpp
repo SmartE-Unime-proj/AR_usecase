@@ -363,8 +363,10 @@ TEST_CASE("health") {
 namespace {
 
 ActionInvocation invocation() {
-    return {"act-7f31", "test.start", "Start test", "device-91", 42, "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
-            marker()};
+    return {"act-7f31",   "test.start",
+            "Start test", "device-91",
+            42,           "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
+            marker(),     {}};
 }
 
 // Spec 11.6 example response.

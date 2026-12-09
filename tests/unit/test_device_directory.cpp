@@ -296,3 +296,90 @@ TEST_CASE("caches are bounded; least recently used idle entries are evicted") {
     CHECK(dir.view(tag(3)).state == DeviceViewState::Live);
     CHECK(dir.view(tag(2)).state == DeviceViewState::Loading); // Forgotten; would be requested again.
 }
+
+// ---- Re-authentication (S4T, D-107) ------------------------------------------
+
+namespace {
+
+DirectoryConfig relogin_config() {
+    DirectoryConfig c;
+    c.reauthenticate = true;
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("with re-authentication the directory waits for a login") {
+    DeviceDirectory dir{relogin_config(), true};
+    CHECK(dir.auth() == AuthState::Authenticating);
+    dir.want(tag(1), TimePoint{});
+    CHECK(dir.take_requests().empty());
+    CHECK(dir.view(tag(1)).state == DeviceViewState::Loading);
+    CHECK_FALSE(dir.refresh(tag(1), TimePoint{}));
+
+    dir.set_auth(AuthState::Active);
+    dir.want(tag(1), TimePoint{1s});
+    CHECK(dir.take_requests().size() == 1);
+
+    DeviceDirectory none{relogin_config(), false};
+    CHECK(none.auth() == AuthState::Missing);
+}
+
+TEST_CASE("with re-authentication a 401 keeps data and requests again after the login") {
+    Harness h;
+    h.dir = DeviceDirectory{relogin_config(), true};
+    h.dir.set_auth(AuthState::Active);
+    h.load(1, "dev-a");
+
+    // An unresolved marker and a refresh are both answered with 401.
+    auto r = h.want(2);
+    REQUIRE(r.size() == 1);
+    REQUIRE(h.dir.refresh(tag(1), h.now));
+    auto refresh = h.dir.take_requests();
+    REQUIRE(refresh.size() == 1);
+    auto u = h.dir.apply(failed(r[0], FailureKind::Unauthenticated, false), h.now);
+    CHECK(u.auth_lost);
+    CHECK_FALSE(u.auth_rejected);
+    CHECK(h.dir.auth() == AuthState::Authenticating);
+    // A result that was already in flight still applies.
+    CHECK_FALSE(h.dir.apply(failed(refresh[0], FailureKind::Unauthenticated, false), h.now).stale);
+
+    // Cached data stays visible; nothing is requested until the login succeeds.
+    auto v = h.dir.view(tag(1));
+    CHECK(v.state == DeviceViewState::Live);
+    CHECK_FALSE(v.refreshing);
+    CHECK(h.dir.view(tag(2)).state == DeviceViewState::Loading);
+    CHECK(h.want(2).empty());
+
+    h.dir.set_auth(AuthState::Active);
+    auto again = h.want(2);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].kind == ApiRequestKind::ResolveMarker);
+}
+
+TEST_CASE("with re-authentication a 401 for an uncached device fetches it again") {
+    Harness h;
+    h.dir = DeviceDirectory{relogin_config(), true};
+    h.dir.set_auth(AuthState::Active);
+    auto r = h.want(1);
+    h.dir.apply(bound(r[0], "dev-a"), h.now);
+    auto f = h.dir.take_requests();
+    REQUIRE(f.size() == 1);
+    h.dir.apply(failed(f[0], FailureKind::Unauthenticated, false), h.now);
+    CHECK(h.dir.view(tag(1)).state == DeviceViewState::Loading);
+    h.dir.set_auth(AuthState::Active);
+    auto again = h.want(1);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].kind == ApiRequestKind::FetchDevice);
+}
+
+TEST_CASE("a rejected login hides all data") {
+    Harness h;
+    h.dir = DeviceDirectory{relogin_config(), true};
+    h.dir.set_auth(AuthState::Active);
+    h.load(1, "dev-a");
+    h.dir.set_auth(AuthState::Rejected);
+    CHECK(h.dir.device_count() == 0);
+    CHECK(h.dir.view(tag(1)).reason == "Authentication rejected");
+    CHECK(h.want(1).empty());
+}

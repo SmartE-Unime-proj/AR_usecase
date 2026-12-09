@@ -61,7 +61,7 @@ Every decision it delegates goes to the core.
 | `src/capture/` | `GrayFrame`, `V4l2Camera` | Linux V4L2 headers, kept inside `v4l2_camera.cpp` |
 | `src/model/device.hpp`, `action.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data. `ActionInvocation`, `ActionResult`: action request and response | std only |
 | `src/actions/` | `ActionMenu` (highlighted action), `ActionInvoker` (invocation lifecycle, retry, results), `format_uuid_v7`: core | std only |
-| `src/network/` | `api_schema` (JSON validation, limits), `api_protocol` (requests, HTTP outcome → `ApiResult`), `endpoint` (base URL, HTTPS policy), `jwt` (diagnostic claims), `DeviceDirectory` (caches, request policy, auth state), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
+| `src/network/` | `api_schema` (btxr JSON validation, limits), `s4t_schema` (Keystone and Twin API requests and validation, twin → `Device`), `api_protocol` (protocol-aware paths and bodies, HTTP outcome → `ApiResult`), `endpoint` (base and Keystone URLs, HTTPS policy), `jwt` (diagnostic claims), `AuthSession` (S4T login schedule, auth state), `DeviceDirectory` (caches, request policy), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp`, `s4t_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
 | `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service) | babashka, rsvg-convert |
@@ -258,6 +258,11 @@ preview texture only while calibration or the feed needs it.
 
 - The main thread runs everything except HTTP. AprilTag uses its own worker
   pool (`detection.threads`) inside `detect()`.
+- With S4T (D-106, D-107) the worker owns a second `HttpClient` for Keystone,
+  the credentials and the `ProtocolContext`. A `Login` request is built and
+  answered there; the token goes straight into the Twin API client and never
+  reaches the main thread. `AuthSession` (core) decides when to log in, and
+  `Application` mirrors its state into the directory.
 - The `NetworkWorker` thread owns the `HttpClient`. It pops `ApiRequest`
   values from a queue of at most 16 entries, runs one blocking request at a
   time, and pushes immutable `ApiResult` values that the main loop collects
