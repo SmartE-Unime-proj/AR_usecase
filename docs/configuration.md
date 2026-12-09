@@ -81,8 +81,8 @@ beasttagxr --print-config [--config PATH] [...]
 Exit status: 0 normal exit, 1 runtime or camera failure, 2 usage or
 configuration error (including a base URL that breaks the HTTPS policy).
 
-`config/beasttagxr.mock.json` is a development configuration for
-`scripts/mock-service.bb`.
+`config/beasttagxr.mock-btxr.json` is a development configuration for
+`scripts/mock-service.bb --flavor btxr`.
 
 ## Logging
 

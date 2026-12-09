@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Mock service flavors (D-105): `scripts/mock-service.bb` now imitates the
+  S4T backend by default (Keystone login on port 5001, Twin API on port 8892,
+  data in `scripts/mock-s4t-data.json`). The previous API is available with
+  `--flavor btxr` and `config/beasttagxr.mock-btxr.json`.
 - `hud.fallback_font`: a font for glyphs the main font lacks. By default
   DejaVu Sans is used when installed; `"none"` disables the fallback (D-104).
 - Phase 3 mock actions (specification section 22.3):

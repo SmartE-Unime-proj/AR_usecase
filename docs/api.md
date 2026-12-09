@@ -491,8 +491,8 @@ release.
 loopback interface, for development and the demo checklist:
 
 ```sh
-scripts/mock-service.bb --port 8765          # data: scripts/mock-service-data.json
-BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
+scripts/mock-service.bb --flavor btxr        # data: scripts/mock-service-data.json
+BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock-btxr.json
 ```
 
 The mock accepts any non-empty bearer token, except `expired`, which returns

@@ -78,10 +78,10 @@ Record the date, commit, camera, and display for each run.
 
 ## Phase 2: REST panel display
 
-Start the mock service first: `scripts/mock-service.bb` (it logs every
+Start the mock service first: `scripts/mock-service.bb --flavor btxr` (it logs every
 request to stderr). Print tags 0–7 with `--site building-a`. Unless stated
 otherwise, run
-`BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/videoN`.
+`BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock-btxr.json --camera /dev/videoN`.
 
 ### Configuration and authentication
 

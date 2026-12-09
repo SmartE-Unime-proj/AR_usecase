@@ -66,8 +66,8 @@ still detects tags but shows them as unavailable and opens no panels. For
 development, run the mock service and point the client at it:
 
 ```sh
-scripts/mock-service.bb                      # http://127.0.0.1:8765, data in scripts/mock-service-data.json
-BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/video0
+scripts/mock-service.bb --flavor btxr        # http://127.0.0.1:8765, data in scripts/mock-service-data.json
+BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock-btxr.json --camera /dev/video0
 ```
 
 | Key | HUD | Calibration |
