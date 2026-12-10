@@ -8,6 +8,7 @@
 #include "model/marker_id.hpp"
 #include "model/types.hpp"
 #include "network/api_protocol.hpp"
+#include "network/auth_session.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,12 +18,6 @@
 #include <vector>
 
 namespace btxr {
-
-enum class AuthState {
-    Missing,  // No token: no requests are made (spec 12.1).
-    Active,   // Token present and not rejected so far.
-    Rejected, // A 401 was received: data hidden, no further requests (spec 12.2).
-};
 
 // Marker states visible on the HUD (spec 5.8); `lost` comes from selection.
 enum class DeviceViewState { Loading, Live, Unavailable };
@@ -39,19 +34,29 @@ struct DeviceView {
 struct DirectoryConfig {
     Millis retry_after{10000};    // Minimum wait before retrying a transient failure.
     std::size_t max_entries = 64; // Per cache (bindings and devices).
+    // S4T (D-107): a 401 starts a new login instead of rejecting the session.
+    // The AuthSession owns the decision and reports it through set_auth().
+    bool reauthenticate = false;
 };
 
 struct DirectoryUpdate {
     bool stale = false;          // The result did not match a pending request.
     bool auth_rejected = false;  // This result switched the state to Rejected.
+    bool auth_lost = false;      // Re-authentication only: a 401 started a new login.
     bool refresh_failed = false; // A refresh failed; previous data was kept.
 };
 
 class DeviceDirectory {
 public:
+    // Starts Active (or Authenticating with re-authentication) when a token or
+    // credentials are present, Missing otherwise.
     DeviceDirectory(DirectoryConfig config, bool token_present);
 
     AuthState auth() const { return auth_; }
+
+    // The AuthSession's state (re-authentication only). Rejected hides all
+    // data, like a 401 without re-authentication.
+    void set_auth(AuthState state);
 
     // Called for every confirmed marker. Requests the binding and the device
     // when they are not cached, and retries transient failures.
@@ -93,6 +98,9 @@ private:
     // Marks the device as used, creating and requesting it if it is unknown.
     DeviceEntry& touch_device(const MarkerId& marker, const std::string& device_id, TimePoint now);
     bool retry_due(const std::optional<ApiFailure>& failure, TimePoint failed_at, TimePoint now) const;
+    void clear();
+    // Forgets the request a 401 answered, so it is made again after the login.
+    void forget(const ApiResult& result);
 
     DirectoryConfig config_;
     AuthState auth_;

@@ -147,6 +147,25 @@ TEST_CASE("without a token: unavailable rings, no panels, and a global indicator
     CHECK(status.text.find("BEASTTAGXR_TOKEN") != std::string::npos);
 }
 
+TEST_CASE("Keystone login: credential hints, and data stays visible while logging in again") {
+    Fixture f;
+    f.in.keystone = true;
+    f.in.auth = AuthState::Missing;
+    f.view({DeviceViewState::Unavailable, nullptr, "", "Not authenticated", false});
+    CHECK(required(f.build().connection_status).text.find("BEASTTAGXR_USERNAME") != std::string::npos);
+
+    f.in.auth = AuthState::Rejected;
+    CHECK(required(f.build().connection_status).text.find("Login rejected") != std::string::npos);
+
+    Fixture g;
+    g.live();
+    g.in.keystone = true;
+    g.in.auth = AuthState::Authenticating;
+    Scene s = g.build();
+    CHECK(s.panel.has_value());
+    CHECK(required(s.connection_status).text.find("Logging in") != std::string::npos);
+}
+
 TEST_CASE("after an authentication rejection: no panels and a restart instruction") {
     Fixture f;
     f.in.auth = AuthState::Rejected;
@@ -325,9 +344,9 @@ namespace {
 
 void add_actions(Device& d) {
     d.actions = {
-        {"act-1", "test.start", "Start test", ActionKind::Command, true, std::nullopt, 42},
-        {"act-2", "alarm.ack", "Acknowledge", ActionKind::Acknowledge, true, std::nullopt, 42},
-        {"act-3", "power.off", "Power off", ActionKind::Command, false, "Running", 42},
+        {"act-1", "test.start", "Start test", ActionKind::Command, true, std::nullopt, 42, {}},
+        {"act-2", "alarm.ack", "Acknowledge", ActionKind::Acknowledge, true, std::nullopt, 42, {}},
+        {"act-3", "power.off", "Power off", ActionKind::Command, false, "Running", 42, {}},
     };
 }
 

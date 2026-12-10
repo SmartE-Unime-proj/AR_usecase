@@ -21,6 +21,7 @@ struct ActionInvocation {
     std::int64_t expected_device_version = 0;
     std::string client_request_id;
     MarkerId marker;
+    std::string payload; // S4T only: the desired-values body (D-109).
 };
 
 enum class ActionResultKind { Accepted, Completed };

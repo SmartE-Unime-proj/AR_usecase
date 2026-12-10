@@ -200,13 +200,18 @@ ScenePanel unavailable_panel(const MarkerId& id, const DeviceView& v, bool lost)
     return p;
 }
 
-std::optional<SceneNotification> connection_status(AuthState auth) {
+std::optional<SceneNotification> connection_status(AuthState auth, bool keystone) {
     switch (auth) {
     case AuthState::Missing:
-        return SceneNotification{"No token: set BEASTTAGXR_TOKEN and restart", kWarnColor};
+        return keystone ? SceneNotification{"No credentials: set BEASTTAGXR_USERNAME and _PASSWORD, restart",
+                                            kWarnColor}
+                        : SceneNotification{"No token: set BEASTTAGXR_TOKEN and restart", kWarnColor};
     case AuthState::Rejected:
-        return SceneNotification{"Authentication rejected: reauthenticate externally and restart",
-                                 kErrorColor};
+        return keystone ? SceneNotification{"Login rejected: check the credentials and restart", kErrorColor}
+                        : SceneNotification{"Authentication rejected: reauthenticate externally and restart",
+                                            kErrorColor};
+    case AuthState::Authenticating:
+        return SceneNotification{"Logging in...", kWarnColor};
     case AuthState::Active:
         break;
     }
@@ -220,7 +225,7 @@ Scene build_scene(const SceneInputs& in) {
     s.background = in.background;
     s.safe_area = in.mapping.safe_area;
     s.notifications = in.notifications;
-    s.connection_status = connection_status(in.auth);
+    s.connection_status = connection_status(in.auth, in.keystone);
     s.global_status = in.global_status;
     s.heartbeat = heartbeat(in);
     s.safe_area_style = in.show_safe_area ? SafeAreaStyle::Corners : SafeAreaStyle::Hidden;
@@ -270,7 +275,9 @@ Scene build_scene(const SceneInputs& in) {
 
     // A panel needs data or an explicit failure: loading markers get none,
     // and neither does any marker without an accepted token (spec 5.8, 12.1).
-    if (sel.selected && sel.panel_open && in.auth == AuthState::Active) {
+    // While logging in again, cached data stays visible (D-107).
+    if (sel.selected && sel.panel_open &&
+        (in.auth == AuthState::Active || in.auth == AuthState::Authenticating)) {
         const DeviceView view = view_for(in, *sel.selected);
         if (view.state == DeviceViewState::Live) {
             s.panel = live_panel(*sel.selected, view, sel.lost, in);

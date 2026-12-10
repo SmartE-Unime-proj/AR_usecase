@@ -61,14 +61,22 @@ build/beasttagxr --config config/beasttagxr.example.json --windowed
 Move the window to the VITURE output yourself. BeastTagXR does not change the
 compositor configuration.
 
-Device data needs a bearer token in `BEASTTAGXR_TOKEN`. Without it, the HUD
-still detects tags but shows them as unavailable and opens no panels. For
-development, run the mock service and point the client at it:
+Device data comes from the S4T backend ([docs/api-s4t.md](docs/api-s4t.md)).
+The client logs in to Keystone with `BEASTTAGXR_USERNAME` and
+`BEASTTAGXR_PASSWORD`. Without them, the HUD still detects tags but shows them
+as unavailable and opens no panels. For development, run the mock service and
+point the client at it:
 
 ```sh
-scripts/mock-service.bb                      # http://127.0.0.1:8765, data in scripts/mock-service-data.json
-BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/video0
+scripts/mock-service.bb                      # Keystone :5001, Twin API :8892, data in scripts/mock-s4t-data.json
+BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev \
+  build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/video0
 ```
+
+The original contract ([docs/api.md](docs/api.md)) is still available with
+`"network": {"protocol": "btxr"}` and a bearer token in `BEASTTAGXR_TOKEN`:
+`scripts/mock-service.bb --flavor btxr` and
+`config/beasttagxr.mock-btxr.json`.
 
 | Key | HUD | Calibration |
 |---|---|---|

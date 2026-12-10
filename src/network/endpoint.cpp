@@ -142,17 +142,21 @@ std::expected<Endpoint, std::string> parse_base_url(std::string_view url) {
     return e;
 }
 
-std::expected<Endpoint, std::string> check_transport_policy(const NetworkConfig& network) {
+namespace {
+
+std::expected<Endpoint, std::string> check_url_policy(const NetworkConfig& network, std::string_view url,
+                                                      std::string_view key) {
     if (network.allow_redirects) {
         return std::unexpected(std::string("network.allow_redirects is not supported"));
     }
-    auto endpoint = parse_base_url(network.base_url);
+    auto endpoint = parse_base_url(url);
     if (!endpoint) {
-        return endpoint;
+        return std::unexpected(std::string(key) + ": " + endpoint.error());
     }
     const bool dev_loopback = network.development_mode && endpoint->loopback;
     if (endpoint->scheme == "http" && !dev_loopback) {
-        return std::unexpected("network.base_url: plain HTTP is allowed only with network.development_mode "
+        return std::unexpected(std::string(key) +
+                               ": plain HTTP is allowed only with network.development_mode "
                                "and a loopback host");
     }
     if (!network.verify_certificate && !dev_loopback) {
@@ -160,6 +164,16 @@ std::expected<Endpoint, std::string> check_transport_policy(const NetworkConfig&
                                            "network.development_mode and a loopback host"));
     }
     return endpoint;
+}
+
+} // namespace
+
+std::expected<Endpoint, std::string> check_transport_policy(const NetworkConfig& network) {
+    return check_url_policy(network, network.base_url, "network.base_url");
+}
+
+std::expected<Endpoint, std::string> check_auth_url_policy(const NetworkConfig& network) {
+    return check_url_policy(network, network.auth_url, "network.auth_url");
 }
 
 } // namespace btxr

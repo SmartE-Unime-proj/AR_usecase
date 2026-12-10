@@ -9,8 +9,10 @@
 #include "detection/selection.hpp"
 #include "hud/calibration.hpp"
 #include "input/keyboard_adapter.hpp"
+#include "network/auth_session.hpp"
 #include "network/device_directory.hpp"
 #include "network/health_monitor.hpp"
+#include "network/s4t_schema.hpp"
 
 #include <cstdint>
 #include <deque>
@@ -30,10 +32,14 @@ class V4l2Camera;
 
 struct ApplicationOptions {
     bool start_in_calibration = false;
-    // Bearer token from the environment; empty runs unauthenticated
+    // btxr: bearer token from the environment; empty runs unauthenticated
     // (spec 12.1). Never logged.
     std::string token;
-    // JWT `sub` claim, if any, for the action audit log (spec 19.2).
+    // S4T: Keystone credentials from the environment; none runs
+    // unauthenticated. Handed to the network worker, never logged (D-107).
+    std::optional<KeystoneCredentials> credentials;
+    // JWT `sub` claim (btxr) or Keystone user name (S4T), for the action
+    // audit log (spec 19.2).
     std::string token_subject;
 };
 
@@ -56,6 +62,7 @@ private:
     };
 
     bool initialize();
+    bool start_network();
     void loop();
     void handle_input(TimePoint now);
     void handle_hud_action(InputAction action, TimePoint now);
@@ -68,6 +75,9 @@ private:
     void submit_requests(TimePoint now);
     void handle_result(const ApiResult& result, TimePoint now);
     void handle_health_result(const ApiResult& result, TimePoint now);
+    void handle_login_result(const ApiResult& result, TimePoint now);
+    void handle_auth_update(const DirectoryUpdate& update, const ApiResult& result, TimePoint now);
+    bool keystone() const { return config_.network.protocol == Protocol::S4t; }
     void report_auth_rejected(const ApiResult& result, TimePoint now);
     void handle_action_result(const ApiResult& result, TimePoint now);
     void refresh_selected(TimePoint now);
@@ -95,6 +105,7 @@ private:
     SelectionController selection_;
     DeviceDirectory directory_;
     HealthMonitor health_;
+    AuthSession auth_; // S4T login lifecycle; idle for btxr.
     ActionMenu menu_;
     ActionInvoker actions_;
     // Wall-clock send time per action request id, for the audit log.

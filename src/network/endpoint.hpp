@@ -32,4 +32,7 @@ bool is_loopback_host(std::string_view host);
 // host.
 std::expected<Endpoint, std::string> check_transport_policy(const NetworkConfig& network);
 
+// The same policy for `network.auth_url`, the Keystone endpoint (s4t).
+std::expected<Endpoint, std::string> check_auth_url_policy(const NetworkConfig& network);
+
 } // namespace btxr

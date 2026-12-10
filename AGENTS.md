@@ -23,7 +23,8 @@ phases are implemented.
 | Document | Purpose |
 |---|---|
 | `docs/BeastTagXR-Specification.md` | Authoritative requirements. Phases are in section 22 |
-| `docs/api.md` | Formal REST API contract (`docs/openapi.yaml` is the machine-readable form) |
+| `docs/api-s4t.md` | The S4T backend (Keystone + Twin API), the default protocol |
+| `docs/api.md` | Formal REST API contract of the `btxr` protocol (`docs/openapi.yaml` is the machine-readable form) |
 | `docs/architecture.md` | How the code is structured and how data flows |
 | `docs/decisions.md` | Log of implementation decisions (D-NNN) |
 | `docs/configuration.md` | Every config key and CLI option |
@@ -57,8 +58,10 @@ build/beasttagxr --camera /dev/video0 --windowed --calibrate --log-level debug
 build/beasttagxr --list-formats --camera /dev/video0
 build/beasttagxr --print-config --config config/beasttagxr.example.json
 scripts/make-tag-sheet.bb --ids 0-11 --size 50 --site building-a --output tags.pdf
-scripts/mock-service.bb --port 8765          # mock device service (docs/api.md 9)
-BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock.json
+scripts/mock-service.bb                      # S4T mock: Keystone :5001, Twin API :8892 (docs/api-s4t.md 9)
+BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev build/beasttagxr --config config/beasttagxr.mock.json
+scripts/mock-service.bb --flavor btxr        # mock of the docs/api.md contract
+BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock-btxr.json
 ```
 
 Before handing work back: the build must succeed with **both** Clang and
@@ -100,7 +103,8 @@ clang-tidy must report no new warnings.
   reference (`(spec 8.2)`); comment *why*, not *what*. Match surrounding code.
 - Logging: `log::info("component", "snake_case_event", {{"key", value}})`.
   Events are past-tense facts (`marker_confirmed`). **Never** log the raw
-  JWT, Authorization headers or secret environment values.
+  JWT, Authorization headers, Keystone tokens, the login body or secret
+  environment values.
 - Text shown on the HUD must go through `sanitize_hud_text` (the
   `TextRenderer` already does this).
 

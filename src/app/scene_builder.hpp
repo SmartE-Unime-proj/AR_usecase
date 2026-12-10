@@ -34,6 +34,7 @@ struct SceneInputs {
     std::optional<std::size_t> highlighted_action;
     std::optional<InvocationView> invocation; // Latest invocation on that device.
     AuthState auth = AuthState::Active;
+    bool keystone = false; // S4T: credentials and a login instead of a token.
     ServerState server = ServerState::Unknown;
     bool frames_fresh = true; // A frame was processed within the last second.
     bool show_center_marker = true;

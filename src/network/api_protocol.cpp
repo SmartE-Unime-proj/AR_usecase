@@ -1,6 +1,7 @@
 #include "network/api_protocol.hpp"
 
 #include "network/api_schema.hpp"
+#include "network/s4t_schema.hpp"
 
 namespace btxr {
 namespace {
@@ -57,11 +58,13 @@ const char* not_found_message(ApiRequestKind kind) {
         return "Health endpoint not found";
     case ApiRequestKind::InvokeAction:
         return "Action endpoint not found";
+    case ApiRequestKind::Login:
+        return "Login endpoint not found";
     }
     return "Not found";
 }
 
-ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response) {
+ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response, Protocol protocol) {
     ApiFailure f;
     f.http_status = response.status;
     const long s = response.status;
@@ -70,7 +73,7 @@ ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response)
         f.message = "Redirect rejected";
     } else if (s == 401) {
         f.kind = FailureKind::Unauthenticated;
-        f.message = "Authentication rejected";
+        f.message = request.kind == ApiRequestKind::Login ? "Login rejected" : "Authentication rejected";
     } else if (s == 403) {
         f.kind = FailureKind::Forbidden;
         f.message = "Access denied";
@@ -86,6 +89,16 @@ ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response)
         f.transient = s == 429 || s >= 500;
     }
     f.detail = "HTTP " + std::to_string(s);
+
+    if (protocol == Protocol::S4t || request.kind == ApiRequestKind::Login) {
+        // S4T and Keystone errors carry only a message (docs/api-s4t.md 3).
+        if (auto message = parse_s4t_error(response.body); message && !message->empty() &&
+                                                           f.kind != FailureKind::Unauthenticated &&
+                                                           f.kind != FailureKind::Redirect) {
+            f.message = *message;
+        }
+        return f;
+    }
 
     // The structured body refines the message and the retry decision. A 401
     // stays global whatever the body says.
@@ -105,29 +118,100 @@ ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response)
     return f;
 }
 
+// Stores a parse result in `r`, or the parser's reason as an invalid response.
+template <typename T, typename Invalid>
+void store(ApiResult& r, std::expected<T, std::string> parsed, Invalid& invalid) {
+    if (parsed) {
+        r.outcome = std::move(*parsed);
+    } else {
+        r.outcome = invalid(std::move(parsed.error()));
+    }
+}
+
+// Successful S4T and Keystone answers (docs/api-s4t.md).
+template <typename Invalid>
+void interpret_s4t(ApiResult& r, const ApiRequest& request, const HttpResponse& response,
+                   const ProtocolContext& context, Invalid& invalid) {
+    switch (request.kind) {
+    case ApiRequestKind::Login:
+        if (!response.subject_token || response.subject_token->empty()) {
+            r.outcome = invalid("login response without X-Subject-Token");
+            return;
+        }
+        store(r, parse_keystone_login(response.body), invalid);
+        return;
+    case ApiRequestKind::ResolveMarker: {
+        auto binding = parse_s4t_short_id(response.body, request.marker);
+        if (binding) {
+            r.device_id = binding->device_id;
+        }
+        store(r, std::move(binding), invalid);
+        return;
+    }
+    case ApiRequestKind::FetchDevice:
+        store(r, parse_twin_status(response.body, request.device_id, context.s4t_actions), invalid);
+        return;
+    case ApiRequestKind::Health:
+        store(r, parse_s4t_health(response.body), invalid);
+        return;
+    case ApiRequestKind::InvokeAction:
+        if (!request.invocation) {
+            r.outcome = invalid("action request without an invocation");
+            return;
+        }
+        store(r, parse_desired_result(response.body, *request.invocation), invalid);
+        return;
+    }
+}
+
 } // namespace
 
-std::string ApiRequest::path() const {
-    switch (kind) {
+std::string request_path(const ApiRequest& request, Protocol protocol) {
+    if (request.kind == ApiRequestKind::Login) {
+        return keystone_tokens_path();
+    }
+    if (protocol == Protocol::S4t) {
+        switch (request.kind) {
+        case ApiRequestKind::ResolveMarker:
+            return s4t_short_id_path(request.marker);
+        case ApiRequestKind::FetchDevice:
+            return s4t_status_path(request.device_id);
+        case ApiRequestKind::Health:
+            return s4t_health_path();
+        case ApiRequestKind::InvokeAction:
+            return s4t_desired_path(request.device_id);
+        case ApiRequestKind::Login:
+            break;
+        }
+        return {};
+    }
+    switch (request.kind) {
     case ApiRequestKind::ResolveMarker:
-        return marker_path(marker);
+        return marker_path(request.marker);
     case ApiRequestKind::FetchDevice:
-        return device_path(device_id);
+        return device_path(request.device_id);
     case ApiRequestKind::Health:
         return health_path();
     case ApiRequestKind::InvokeAction:
         return action_invocations_path();
+    case ApiRequestKind::Login:
+        break;
     }
     return {};
 }
 
-HttpMethod ApiRequest::method() const {
-    return kind == ApiRequestKind::InvokeAction ? HttpMethod::Post : HttpMethod::Get;
+HttpMethod request_method(const ApiRequest& request) {
+    return request.kind == ApiRequestKind::InvokeAction || request.kind == ApiRequestKind::Login
+               ? HttpMethod::Post
+               : HttpMethod::Get;
 }
 
-std::string ApiRequest::body() const {
-    return invocation && kind == ApiRequestKind::InvokeAction ? serialize_action_invocation(*invocation)
-                                                              : std::string();
+std::string request_body(const ApiRequest& request, Protocol protocol) {
+    if (request.kind != ApiRequestKind::InvokeAction || !request.invocation) {
+        return {};
+    }
+    return protocol == Protocol::S4t ? request.invocation->payload
+                                     : serialize_action_invocation(*request.invocation);
 }
 
 std::string_view to_string(ApiRequestKind kind) {
@@ -140,6 +224,8 @@ std::string_view to_string(ApiRequestKind kind) {
         return "health";
     case ApiRequestKind::InvokeAction:
         return "invoke_action";
+    case ApiRequestKind::Login:
+        return "login";
     }
     return "unknown";
 }
@@ -170,27 +256,35 @@ std::string_view to_string(FailureKind kind) {
     return "unknown";
 }
 
-ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome) {
+ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome,
+                             const ProtocolContext& context) {
     ApiResult r = base_result(request);
     if (!outcome) {
         r.outcome = transport_failure(outcome.error());
         return r;
     }
     r.http_status = outcome->status;
-    if (outcome->status != 200) {
-        r.outcome = http_failure(request, *outcome);
+    const long success = request.kind == ApiRequestKind::Login ? 201 : 200;
+    if (outcome->status != success) {
+        r.outcome = http_failure(request, *outcome, context.protocol);
         return r;
     }
 
     auto invalid = [&](std::string detail) {
         ApiFailure f;
         f.kind = FailureKind::InvalidResponse;
-        f.http_status = 200;
+        f.http_status = success;
         f.message = "Invalid service response";
         f.detail = std::move(detail);
         return f;
     };
+    if (context.protocol == Protocol::S4t || request.kind == ApiRequestKind::Login) {
+        interpret_s4t(r, request, *outcome, context, invalid);
+        return r;
+    }
     switch (request.kind) {
+    case ApiRequestKind::Login:
+        break; // Handled above.
     case ApiRequestKind::ResolveMarker: {
         auto binding = parse_marker_binding(outcome->body, request.marker);
         if (binding) {

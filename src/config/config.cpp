@@ -11,6 +11,7 @@
 #include <cmath>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <sstream>
 
 namespace btxr {
@@ -40,7 +41,7 @@ public:
             for (const char* secret : kSecretKeys) {
                 if (key == secret) {
                     throw ConfigError{key_path(key) + ": secrets are not accepted in the configuration file; "
-                                                      "use the BEASTTAGXR_TOKEN environment variable"};
+                                                      "use the BEASTTAGXR_* environment variables"};
                 }
             }
             bool found = false;
@@ -54,6 +55,15 @@ public:
     }
 
     bool has(const char* key) const { return obj_.contains(key); }
+
+    std::vector<std::string>& warnings() const { return warnings_; }
+
+    // The raw value, for structures the typed readers do not cover.
+    const json* value(const char* key) const { return find(key); }
+
+    std::string key_path(std::string_view key) const {
+        return path_.empty() ? std::string(key) : path_ + "." + std::string(key);
+    }
 
     Reader child(const char* key) const { return Reader(obj_.at(key), key_path(key), warnings_); }
 
@@ -134,10 +144,6 @@ private:
         return it == obj_.end() ? nullptr : &*it;
     }
 
-    std::string key_path(std::string_view key) const {
-        return path_.empty() ? std::string(key) : path_ + "." + std::string(key);
-    }
-
     ConfigError type_error(const char* key, const std::string& expected) const {
         return ConfigError{key_path(key) + " must be " + expected};
     }
@@ -146,6 +152,117 @@ private:
     std::string path_;
     std::vector<std::string>& warnings_;
 };
+
+FieldValue preset_value(const json& v, const std::string& path) {
+    if (v.is_boolean()) {
+        return v.get<bool>();
+    }
+    if (v.is_number_integer()) {
+        if (v.is_number_unsigned() &&
+            v.get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            throw ConfigError{path + " is out of range"};
+        }
+        return v.get<std::int64_t>();
+    }
+    if (v.is_number()) {
+        return v.get<double>();
+    }
+    if (v.is_string()) {
+        return v.get<std::string>();
+    }
+    throw ConfigError{path + " must be a boolean, number or string"};
+}
+
+S4tActionPreset read_preset(const Reader& r) {
+    r.check_keys({"action_id", "label", "kind", "set"});
+    S4tActionPreset a;
+    std::string kind = "command";
+    r.read("action_id", a.action_id);
+    r.read("label", a.label);
+    r.read("kind", kind);
+    if (!is_valid_code(a.action_id)) {
+        throw ConfigError{r.key_path("action_id") + " must match [a-z][a-z0-9_.-]{0,63}"};
+    }
+    const std::size_t label = code_points(a.label);
+    if (label < 1 || label > kMaxActionLabel) {
+        throw ConfigError{r.key_path("label") + " must have 1.." + std::to_string(kMaxActionLabel) +
+                          " characters"};
+    }
+    if (kind == "command") {
+        a.kind = ActionKind::Command;
+    } else if (kind == "acknowledge") {
+        a.kind = ActionKind::Acknowledge;
+    } else {
+        throw ConfigError{r.key_path("kind") + " must be \"command\" or \"acknowledge\""};
+    }
+    const json* set = r.value("set");
+    if (!set || !set->is_object() || set->empty()) {
+        throw ConfigError{r.key_path("set") + " must be a non-empty object"};
+    }
+    for (const auto& [property, v] : set->items()) {
+        const std::string path = r.key_path("set") + "." + property;
+        if (!is_valid_code(property)) {
+            throw ConfigError{path + ": property names must match [a-z][a-z0-9_.-]{0,63}"};
+        }
+        a.set.emplace_back(property, preset_value(v, path));
+    }
+    return a;
+}
+
+// network.s4t_actions: {"<profile>": [preset, ...]} (D-109).
+std::map<std::string, std::vector<S4tActionPreset>> read_s4t_actions(const json& v, const std::string& path,
+                                                                     std::vector<std::string>& warnings) {
+    if (!v.is_object()) {
+        throw ConfigError{path + " must be an object"};
+    }
+    std::map<std::string, std::vector<S4tActionPreset>> result;
+    for (const auto& [profile, list] : v.items()) {
+        std::string p = path;
+        p += '.';
+        p += profile;
+        if (!is_valid_scope_token(profile)) {
+            throw ConfigError{p + ": profile names must match [A-Za-z0-9._-]{1,64}"};
+        }
+        if (!list.is_array() || list.size() > kMaxActions) {
+            throw ConfigError{p + " must be an array of at most " + std::to_string(kMaxActions) + " actions"};
+        }
+        std::vector<S4tActionPreset> presets;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            S4tActionPreset a = read_preset(Reader(list[i], p + "[" + std::to_string(i) + "]", warnings));
+            for (const auto& other : presets) {
+                if (other.action_id == a.action_id) {
+                    throw ConfigError{p + ": duplicate action_id " + a.action_id};
+                }
+            }
+            presets.push_back(std::move(a));
+        }
+        result[profile] = std::move(presets);
+    }
+    return result;
+}
+
+json preset_value_json(const FieldValue& v) {
+    return std::visit([](const auto& x) { return json(x); }, v);
+}
+
+json s4t_actions_json(const std::map<std::string, std::vector<S4tActionPreset>>& actions) {
+    json j = json::object();
+    for (const auto& [profile, presets] : actions) {
+        json list = json::array();
+        for (const auto& a : presets) {
+            json set = json::object();
+            for (const auto& [property, value] : a.set) {
+                set[property] = preset_value_json(value);
+            }
+            list.push_back({{"action_id", a.action_id},
+                            {"label", a.label},
+                            {"kind", a.kind == ActionKind::Command ? "command" : "acknowledge"},
+                            {"set", std::move(set)}});
+        }
+        j[profile] = std::move(list);
+    }
+    return j;
+}
 
 void read_config(const Reader& root, Config& c) {
     root.check_keys({"site_id", "camera", "detection", "selection", "mapping", "hud", "network", "logging"});
@@ -214,9 +331,31 @@ void read_config(const Reader& root, Config& c) {
     }
     if (root.has("network")) {
         Reader r = root.child("network");
-        r.check_keys({"base_url", "request_timeout_ms", "health_interval_ms", "maximum_response_bytes",
-                      "allow_redirects", "verify_certificate", "development_mode"});
+        r.check_keys({"protocol", "base_url", "auth_url", "keystone", "s4t_actions", "request_timeout_ms",
+                      "health_interval_ms", "maximum_response_bytes", "allow_redirects", "verify_certificate",
+                      "development_mode"});
+        std::string protocol(to_string(c.network.protocol));
+        r.read("protocol", protocol);
+        if (protocol == "s4t") {
+            c.network.protocol = Protocol::S4t;
+        } else if (protocol == "btxr") {
+            c.network.protocol = Protocol::Btxr;
+        } else {
+            throw ConfigError{"network.protocol must be \"s4t\" or \"btxr\""};
+        }
         r.read("base_url", c.network.base_url);
+        r.read("auth_url", c.network.auth_url);
+        if (r.has("keystone")) {
+            Reader k = r.child("keystone");
+            k.check_keys({"user_domain", "project", "project_domain", "relogin_margin_s"});
+            k.read("user_domain", c.network.keystone.user_domain);
+            k.read("project", c.network.keystone.project);
+            k.read("project_domain", c.network.keystone.project_domain);
+            k.read("relogin_margin_s", c.network.keystone.relogin_margin_s);
+        }
+        if (const json* actions = r.value("s4t_actions")) {
+            c.network.s4t_actions = read_s4t_actions(*actions, r.key_path("s4t_actions"), r.warnings());
+        }
         r.read("request_timeout_ms", c.network.request_timeout_ms);
         r.read("health_interval_ms", c.network.health_interval_ms);
         r.read("maximum_response_bytes", c.network.maximum_response_bytes);
@@ -369,6 +508,14 @@ std::expected<void, std::string> validate(const Config& c) {
     if (auto endpoint = check_transport_policy(c.network); !endpoint) {
         return fail(endpoint.error());
     }
+    if (c.network.protocol == Protocol::S4t) {
+        if (auto endpoint = check_auth_url_policy(c.network); !endpoint) {
+            return fail(endpoint.error());
+        }
+    }
+    if (c.network.keystone.relogin_margin_s < 0 || c.network.keystone.relogin_margin_s > 3600) {
+        return fail("network.keystone.relogin_margin_s must be in 0..3600");
+    }
 
     if (!log::parse_level(c.logging.level)) {
         return fail("logging.level must be one of debug, info, warn, error");
@@ -420,7 +567,15 @@ std::string to_json(const Config& c, int indent) {
           {"camera_feed", c.hud.camera_feed},
           {"camera_feed_brightness", c.hud.camera_feed_brightness}}},
         {"network",
-         {{"base_url", c.network.base_url},
+         {{"protocol", to_string(c.network.protocol)},
+          {"base_url", c.network.base_url},
+          {"auth_url", c.network.auth_url},
+          {"keystone",
+           {{"user_domain", c.network.keystone.user_domain},
+            {"project", c.network.keystone.project},
+            {"project_domain", c.network.keystone.project_domain},
+            {"relogin_margin_s", c.network.keystone.relogin_margin_s}}},
+          {"s4t_actions", s4t_actions_json(c.network.s4t_actions)},
           {"request_timeout_ms", c.network.request_timeout_ms},
           {"health_interval_ms", c.network.health_interval_ms},
           {"maximum_response_bytes", c.network.maximum_response_bytes},
@@ -430,6 +585,16 @@ std::string to_json(const Config& c, int indent) {
         {"logging", {{"level", c.logging.level}, {"format", c.logging.format}}},
     };
     return j.dump(indent);
+}
+
+std::string_view to_string(Protocol protocol) {
+    switch (protocol) {
+    case Protocol::S4t:
+        return "s4t";
+    case Protocol::Btxr:
+        return "btxr";
+    }
+    return "s4t";
 }
 
 std::string mapping_fragment_json(const MappingConfig& mapping) {

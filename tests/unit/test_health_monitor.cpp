@@ -41,7 +41,7 @@ TEST_CASE("the first probe is due immediately and then once per interval") {
     HealthMonitor h(HealthConfig{10000ms});
     const ApiRequest first = required(h.due(t0, AuthState::Active));
     CHECK(first.kind == ApiRequestKind::Health);
-    CHECK(first.path() == "/health");
+    CHECK(request_path(first, Protocol::Btxr) == "/health");
     CHECK(first.id >= HealthMonitor::kFirstRequestId);
 
     // Only one probe in flight.
@@ -118,4 +118,18 @@ TEST_CASE("a full queue or a 401 clears the probe without changing the state") {
     const ApiRequest p3 = required(h.due(t0 + 20s, AuthState::Active));
     h.apply(failed(p3, FailureKind::Unauthenticated), t0 + 20s);
     CHECK(h.state(t0 + 20s, AuthState::Rejected) == ServerState::Rejected);
+}
+
+TEST_CASE("an unauthenticated health endpoint is probed while logging in (S4T)") {
+    HealthMonitor h(HealthConfig{10000ms, false});
+    const ApiRequest p = required(h.due(t0, AuthState::Authenticating));
+    h.apply(ok(p), t0);
+    CHECK(h.state(t0, AuthState::Authenticating) == ServerState::Reachable);
+    // Without credentials the dot still says so, but the service is probed.
+    CHECK(h.due(t0 + 10s, AuthState::Missing).has_value());
+    CHECK(h.state(t0 + 10s, AuthState::Missing) == ServerState::NoToken);
+
+    // With an authenticated endpoint nothing is sent while logging in.
+    HealthMonitor authed(HealthConfig{10000ms});
+    CHECK_FALSE(authed.due(t0, AuthState::Authenticating).has_value());
 }

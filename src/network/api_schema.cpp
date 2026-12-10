@@ -9,15 +9,6 @@
 #include <set>
 
 namespace btxr {
-namespace {
-
-using json = nlohmann::json;
-
-// Internal only: converted to std::expected at the parser boundary, like the
-// configuration reader.
-struct SchemaError {
-    std::string message;
-};
 
 std::size_t code_points(std::string_view s) {
     // Input is valid UTF-8 (the JSON parser rejects anything else), so every
@@ -39,6 +30,16 @@ std::string truncate_code_points(std::string s, std::size_t max) {
     }
     return s;
 }
+
+namespace {
+
+using json = nlohmann::json;
+
+// Internal only: converted to std::expected at the parser boundary, like the
+// configuration reader.
+struct SchemaError {
+    std::string message;
+};
 
 bool is_token_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
@@ -65,7 +66,8 @@ int number_at(std::string_view s, std::size_t pos, std::size_t count) {
     return v;
 }
 
-// RFC 3339 date-time: YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM).
+} // namespace
+
 bool is_rfc3339(std::string_view s) {
     if (s.size() < 20 || !is_digits(s, 0, 4) || s[4] != '-' || !is_digits(s, 5, 2) || s[7] != '-' ||
         !is_digits(s, 8, 2) || s[10] != 'T' || !is_digits(s, 11, 2) || s[13] != ':' || !is_digits(s, 14, 2) ||
@@ -101,6 +103,8 @@ std::string format_number(double v) {
     std::snprintf(buf, sizeof buf, "%.6g", v);
     return buf;
 }
+
+namespace {
 
 // Typed accessors on one JSON object; `path` names it in error messages.
 class Object {

@@ -776,6 +776,13 @@ Authorization: Bearer <JWT>
 
 All marker resolution, device lookup, refresh, and action operations require authentication.
 
+**S4T variant (D-106, D-107).** With `network.protocol: "s4t"` (the default),
+the device service is the S4T Twin API ([`docs/api-s4t.md`](api-s4t.md)).
+Every protected request then carries `X-Auth-Token: <token>`, where the token
+comes from an OpenStack Keystone password login. The endpoints and response
+formats of sections 11.3–11.8 are replaced by those of `docs/api-s4t.md`; the
+bounds of 11.9 still apply.
+
 ### 11.3 Marker resolution
 
 #### Request
@@ -1000,6 +1007,12 @@ not issue protected requests, shows rings as unavailable, and does not open data
 panels. A command-line `--require-auth` option may instead make a missing token
 a startup failure for deployment checks.
 
+**S4T variant (D-107).** The Keystone user name and password are supplied
+through `BEASTTAGXR_USERNAME` and `BEASTTAGXR_PASSWORD`. The user domain and
+project are non-secret configuration (`network.keystone`). Without both
+variables the application starts unauthenticated as above; `--require-auth`
+then requires both.
+
 ### 12.2 Token model
 
 The token is:
@@ -1016,6 +1029,13 @@ When the token expires:
 - The HUD displays a message instructing the user to reauthenticate externally.
 - The application must be restarted with a new token.
 
+**S4T variant (D-107).** The application logs in to Keystone itself and
+renews the token before it expires and once after a `401` from the Twin API.
+While it logs in again, cached values stay visible and requests wait. The
+rules above apply when Keystone rejects the credentials, or when a token is
+refused right after a successful login: values are hidden, actions disabled,
+and the HUD asks the user to check the credentials and restart.
+
 ### 12.3 Validation
 
 The client does not need to verify the JWT signature locally.
@@ -1030,6 +1050,10 @@ The HTTPS service is responsible for validating:
 - Authorization scopes
 
 The client may decode non-sensitive claims for diagnostics, but it must not treat locally decoded claims as proof of authorization.
+
+**S4T variant.** Keystone tokens are opaque. The client logs only the user
+name, project id, roles and expiry from the login response, and the Twin API
+validates the token on every request.
 
 ### 12.4 HTTPS policy
 
@@ -1047,6 +1071,9 @@ For real services:
 - Redirects are rejected.
 - The bearer token is never forwarded to another host.
 
+With S4T the same policy applies to the Keystone URL (`network.auth_url`).
+The password is sent only to Keystone and the token only to the Twin API.
+
 ### 12.5 Logging policy
 
 The application shall never log:
@@ -1054,6 +1081,8 @@ The application shall never log:
 - Raw JWT
 - Authorization header
 - Secret environment-variable contents
+- Keystone tokens, the `X-Auth-Token` and `X-Subject-Token` headers, and the
+  login request body (it contains the password)
 
 It may log:
 

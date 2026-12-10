@@ -28,6 +28,9 @@ std::string_view to_string(ServerState state);
 
 struct HealthConfig {
     Millis interval{10000};
+    // False for S4T, whose /health needs no token: it is probed in every
+    // authentication state.
+    bool requires_auth = true;
 };
 
 class HealthMonitor {

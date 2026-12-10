@@ -1,6 +1,7 @@
-// Development configuration for scripts/mock-service.bb (docs/api.md 9).
-// Plain HTTP is accepted only because development_mode is on and the host is
-// a loopback address.
+// Development configuration for the S4T mock: `scripts/mock-service.bb`
+// (docs/api-s4t.md). Plain HTTP is accepted only because development_mode is
+// on and both hosts are loopback addresses. Run with
+// BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev.
 {
   "site_id": "building-a",
 
@@ -16,8 +17,30 @@
   },
 
   "network": {
-    "base_url": "http://127.0.0.1:8765",
+    "protocol": "s4t",
+    "base_url": "http://127.0.0.1:8892",
+    "auth_url": "http://127.0.0.1:5001/v3",
+    "keystone": { "project": "smart-e" },
     "development_mode": true,
-    "request_timeout_ms": 3000
+    "request_timeout_ms": 3000,
+    "s4t_actions": {
+      "cnc_mill": [
+        { "action_id": "coolant.on", "label": "Coolant on", "set": { "coolant_on": true } },
+        { "action_id": "coolant.off", "label": "Coolant off", "set": { "coolant_on": false } },
+        { "action_id": "spindle.slow", "label": "Spindle 900 rpm", "set": { "spindle_speed_setpoint_rpm": 900 } },
+        { "action_id": "spindle.max", "label": "Spindle 3500 rpm", "set": { "spindle_speed_setpoint_rpm": 3500 } }
+      ],
+      "printer": [
+        { "action_id": "fan.off", "label": "Fan off", "set": { "fan_on": false } },
+        { "action_id": "nozzle.cool", "label": "Cool nozzle", "set": { "nozzle_temp_c": 0 } }
+      ],
+      "compressor": [
+        { "action_id": "pressure.low", "label": "Pressure 6 bar", "set": { "pressure_bar": 6.0 } },
+        { "action_id": "stop", "label": "Stop", "kind": "command", "set": { "running": false } }
+      ],
+      "notice_board": [
+        { "action_id": "message.clear", "label": "Clear message", "set": { "message": "" } }
+      ]
+    }
   }
 }

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,13 @@
 namespace {
 
 constexpr const char* kTokenVariable = "BEASTTAGXR_TOKEN";
+constexpr const char* kUserVariable = "BEASTTAGXR_USERNAME";
+constexpr const char* kPasswordVariable = "BEASTTAGXR_PASSWORD";
+
+std::string environment(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+}
 
 int list_formats(const std::string& device) {
     auto modes = btxr::V4l2Camera::list_modes(device);
@@ -123,6 +131,39 @@ int main(int argc, char** argv) {
         return list_formats(config.camera.device);
     }
 
+    if (config.network.protocol == btxr::Protocol::S4t) {
+        // S4T: the client logs in to Keystone itself (D-107). Only the
+        // presence of the credentials is logged (spec 12.5).
+        std::string user = environment(kUserVariable);
+        std::string password = environment(kPasswordVariable);
+        const bool present = !user.empty() && !password.empty();
+        btxr::log::info("auth", "credentials_status",
+                        {{"user_variable", kUserVariable},
+                         {"password_variable", kPasswordVariable},
+                         {"user_present", !user.empty()},
+                         {"password_present", !password.empty()}});
+        if (cli->require_auth && !present) {
+            std::fprintf(stderr, "beasttagxr: %s and %s must be set when --require-auth is given\n",
+                         kUserVariable, kPasswordVariable);
+            return 2;
+        }
+        if (present && config.network.keystone.project.empty()) {
+            std::fprintf(stderr, "beasttagxr: network.keystone.project must be set to log in\n");
+            return 2;
+        }
+        std::optional<btxr::KeystoneCredentials> credentials;
+        if (present) {
+            const auto& k = config.network.keystone;
+            credentials = btxr::KeystoneCredentials{std::move(user), std::move(password), k.user_domain,
+                                                    k.project, k.project_domain};
+        }
+        btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate,
+                                                  .token = {},
+                                                  .credentials = std::move(credentials),
+                                                  .token_subject = {}});
+        return app.run();
+    }
+
     // The token's value is never logged (spec 12.5); it goes only into the
     // Authorization header of the HTTP client.
     const char* token = std::getenv(kTokenVariable);
@@ -136,6 +177,7 @@ int main(int argc, char** argv) {
 
     btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate,
                                               .token = token_present ? std::string(token) : std::string(),
+                                              .credentials = std::nullopt,
                                               .token_subject = subject});
     return app.run();
 }

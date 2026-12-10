@@ -161,9 +161,8 @@ TEST_CASE("demonstration camera feed settings") {
 TEST_CASE("network configuration and transport policy") {
     Config c;
     CHECK_FALSE(c.network.development_mode);
-    auto r =
-        apply_json_config(c, R"({"network": {"base_url": "http://127.0.0.1:8765", "development_mode": true,
-                                                  "verify_certificate": false}})");
+    auto r = apply_json_config(c, R"({"network": {"protocol": "btxr", "base_url": "http://127.0.0.1:8765",
+                                                  "development_mode": true, "verify_certificate": false}})");
     REQUIRE(r.has_value());
     CHECK(r->empty());
     CHECK(c.network.development_mode);
@@ -225,4 +224,105 @@ TEST_CASE("fallback font setting") {
     CHECK(r->empty());
     CHECK(c.hud.fallback_font == "none");
     CHECK(to_json(c).find(R"("fallback_font": "none")") != std::string::npos);
+}
+
+TEST_CASE("S4T protocol is the default and btxr can be selected") {
+    Config c;
+    CHECK(c.network.protocol == Protocol::S4t);
+    CHECK(c.network.keystone.user_domain == "Default");
+    CHECK(c.network.keystone.project_domain == "Default");
+    CHECK(c.network.keystone.project.empty());
+    CHECK(c.network.keystone.relogin_margin_s == 60);
+    CHECK(c.network.s4t_actions.empty());
+
+    REQUIRE(apply_json_config(c, R"({"network": {"protocol": "btxr"}})").has_value());
+    CHECK(c.network.protocol == Protocol::Btxr);
+    CHECK_FALSE(apply_json_config(c, R"({"network": {"protocol": "soap"}})").has_value());
+    CHECK(to_string(Protocol::S4t) == "s4t");
+    CHECK(to_json(Config{}).find(R"("protocol": "s4t")") != std::string::npos);
+}
+
+TEST_CASE("Keystone settings and the auth_url transport policy") {
+    Config c;
+    auto r = apply_json_config(c, R"({"network": {
+        "base_url": "http://127.0.0.1:8892", "auth_url": "http://127.0.0.1:5001/v3",
+        "development_mode": true,
+        "keystone": {"user_domain": "Lab", "project": "smart-e", "project_domain": "Lab", "relogin_margin_s": 30}
+    }})");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    CHECK(c.network.auth_url == "http://127.0.0.1:5001/v3");
+    CHECK(c.network.keystone.user_domain == "Lab");
+    CHECK(c.network.keystone.project == "smart-e");
+    CHECK(c.network.keystone.project_domain == "Lab");
+    CHECK(c.network.keystone.relogin_margin_s == 30);
+    CHECK(validate(c).has_value());
+
+    c.network.auth_url = "http://devices.example.org:5001/v3";
+    auto plain = validate(c);
+    REQUIRE_FALSE(plain.has_value());
+    CHECK(plain.error().find("network.auth_url") != std::string::npos);
+
+    // The Keystone URL is not used with the btxr protocol.
+    c.network.protocol = Protocol::Btxr;
+    CHECK(validate(c).has_value());
+
+    c = {};
+    c.network.keystone.relogin_margin_s = -1;
+    CHECK_FALSE(validate(c).has_value());
+
+    // A password never belongs in the file, even under keystone.
+    Config d;
+    CHECK_FALSE(apply_json_config(d, R"({"network": {"keystone": {"password": "x"}}})").has_value());
+}
+
+TEST_CASE("S4T action presets") {
+    Config c;
+    auto r = apply_json_config(c, R"({"network": {"s4t_actions": {
+        "cnc_mill": [
+            {"action_id": "coolant.on", "label": "Coolant on", "kind": "command", "set": {"coolant_on": true}},
+            {"action_id": "spindle.slow", "label": "Spindle 900 rpm",
+             "set": {"spindle_speed_setpoint_rpm": 900, "mode": "manual", "feed": 0.5}}
+        ]
+    }}})");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    REQUIRE(c.network.s4t_actions.contains("cnc_mill"));
+    const auto& presets = c.network.s4t_actions.at("cnc_mill");
+    REQUIRE(presets.size() == 2);
+    CHECK(presets[0].action_id == "coolant.on");
+    CHECK(presets[0].kind == ActionKind::Command);
+    REQUIRE(presets[0].set.size() == 1);
+    CHECK(presets[0].set[0].first == "coolant_on");
+    CHECK(std::get<bool>(presets[0].set[0].second));
+    CHECK(presets[1].kind == ActionKind::Command); // Default kind.
+    REQUIRE(presets[1].set.size() == 3);
+    // Properties are sorted by name.
+    CHECK(presets[1].set[0].first == "feed");
+    CHECK(std::get<double>(presets[1].set[0].second) == doctest::Approx(0.5));
+    CHECK(std::get<std::string>(presets[1].set[1].second) == "manual");
+    CHECK(presets[1].set[2].first == "spindle_speed_setpoint_rpm");
+    CHECK(std::get<std::int64_t>(presets[1].set[2].second) == 900);
+    CHECK(validate(c).has_value());
+    CHECK(to_json(c).find("spindle.slow") != std::string::npos);
+
+    auto rejects = [](const char* json) {
+        Config x;
+        return !apply_json_config(x, json).has_value();
+    };
+    CHECK(rejects(
+        R"({"network": {"s4t_actions": {"p": [{"action_id": "Bad", "label": "x", "set": {"a": 1}}]}}})"));
+    CHECK(rejects(
+        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "", "set": {"a": 1}}]}}})"));
+    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {}}]}}})"));
+    CHECK(rejects(
+        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"a": [1]}}]}}})"));
+    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "kind": "x",
+                                                        "set": {"a": 1}}]}}})"));
+    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"a": 1}},
+        {"action_id": "a", "label": "y", "set": {"a": 2}}]}}})")); // Duplicate id.
+    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [
+        {"action_id": "a", "label": "x", "set": {"a": 1}}, {"action_id": "b", "label": "x", "set": {"a": 1}},
+        {"action_id": "c", "label": "x", "set": {"a": 1}}, {"action_id": "d", "label": "x", "set": {"a": 1}},
+        {"action_id": "e", "label": "x", "set": {"a": 1}}]}}})")); // More than four.
 }

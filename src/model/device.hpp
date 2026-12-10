@@ -60,6 +60,8 @@ struct DeviceAction {
     bool enabled = false;
     std::optional<std::string> disabled_reason;
     std::int64_t expected_device_version = 0;
+    // S4T only: the JSON body of `POST /twin/{uuid}/desired` (D-109).
+    std::string payload;
 };
 
 struct Device {

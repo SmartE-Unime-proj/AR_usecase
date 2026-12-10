@@ -20,7 +20,7 @@ threads_dep = dependency('threads')
 # ---------------------------------------------------------------------------
 # Core library: domain logic with no SDL, V4L2, or AprilTag dependency.
 # nlohmann/json is confined to src/config/config.cpp and the network
-# parsing files (api_schema.cpp, jwt.cpp).
+# parsing files (api_schema.cpp, s4t_schema.cpp, jwt.cpp).
 # ---------------------------------------------------------------------------
 core_sources = files(
   'src/actions/action_invoker.cpp',
@@ -39,10 +39,12 @@ core_sources = files(
   'src/model/marker_id.cpp',
   'src/network/api_protocol.cpp',
   'src/network/api_schema.cpp',
+  'src/network/auth_session.cpp',
   'src/network/device_directory.cpp',
   'src/network/endpoint.cpp',
   'src/network/health_monitor.cpp',
   'src/network/jwt.cpp',
+  'src/network/s4t_schema.cpp',
 )
 
 core_lib = static_library(
@@ -163,6 +165,7 @@ if doctest_dep.found()
       'tests/unit/test_action_menu.cpp',
       'tests/unit/test_api_protocol.cpp',
       'tests/unit/test_api_schema.cpp',
+      'tests/unit/test_auth_session.cpp',
       'tests/unit/test_calibration.cpp',
       'tests/unit/test_config.cpp',
       'tests/unit/test_device_directory.cpp',
@@ -172,6 +175,7 @@ if doctest_dep.found()
       'tests/unit/test_keyboard.cpp',
       'tests/unit/test_mapping.cpp',
       'tests/unit/test_marker_id.cpp',
+      'tests/unit/test_s4t_schema.cpp',
       'tests/unit/test_scene_builder.cpp',
       'tests/unit/test_selection.cpp',
       'tests/unit/test_text_sanitize.cpp',
