@@ -297,6 +297,11 @@ owner's confirmation).
 *Decision:* `DeviceDirectory::poll()` fetches the marker's twin again when authentication is active, the twin is `converging`, no request for it is pending, and `network.s4t_poll_interval_ms` (default 2000, 0 disables, else 500..60000) has passed since its last answer, success or failure. `Application` calls it every frame for the selected marker only, so at most one twin is polled and polling stops when nothing is pending, the twin is only unconfirmed, or the selection moves. Polls are logged at debug level (`refresh_requested`, reason `converging`). A failed poll keeps the previous data (spec 15.6) and waits a full interval.
 *Consequences:* A property that stays `pending` (for example of unknown age after a service restart) is polled for as long as its twin is selected: one request per interval. This is the second periodic request after the health probe, and only for S4T.
 
+### D-115 — Ditto live streams are documented but not used (2026-12-16, Accepted)
+*Context:* An S4T document written for another client (*Connecting a prediction model to Stack4Things*) describes Server-Sent Events and a WebSocket on the Ditto gateway (port 8090) that push every twin change. The owner asked to document them.
+*Decision:* `docs/api-s4t.md` §10 documents both, but the client keeps reading through the Twin API status route with polling (D-114). Spec 13 defers live updates. The streams also authenticate with HTTP basic auth against the gateway's single account, which can change every twin; giving that password to a HUD would bypass the Twin API's allowlist, write roles and audit log. The same document confirms the Keystone login of D-107 (same body, `201`, `X-Subject-Token`, log in again after a `401`).
+*Consequences:* Revisit when the S4T team provides a read-only gateway account and the spec gains a live-update section. The document also lists the 20 `cnc_mill` telemetry fields, more than the 16-field limit, so the HUD shows only the first 16 for such a twin.
+
 ## Actions
 
 ### D-100 — Action menu and input (2026-11-19, Accepted)

@@ -9,7 +9,10 @@ default protocol (`network.protocol: "s4t"`, D-106). The original contract in
 The Twin API part follows the S4T team's *Twin API reference* (December 2026),
 which was written from the service's source (`scripts/s4t_twin_api.py`, branch
 `new_functionalities`). The only part the service does not have yet is the
-short-ID lookup (§4), which is marked **draft**.
+short-ID lookup (§4), which is marked **draft**. The login (§2), the `cnc_mill`
+telemetry (§5.3) and the live streams (§10) are also described in the S4T
+team's *Connecting a prediction model to Stack4Things* (December 2026), written
+for another client of the same platform.
 
 | Endpoint | Host | Token | Purpose | Status |
 |---|---|---|---|---|
@@ -19,6 +22,8 @@ short-ID lookup (§4), which is marked **draft**.
 | `POST /twin/{uuid}/desired` | Twin API | write role | Set desired values (§6) | confirmed |
 | `DELETE /twin/{uuid}/desired/{property}` | Twin API | write role | Withdraw a desired value (§6) | confirmed |
 | `GET /health` | Twin API | none | Status dot (§7) | confirmed |
+| `GET /api/2/things` (SSE) | Ditto gateway (port 8090) | basic auth | Live twin changes (§10) | documented, **not used** |
+| `ws://…/ws/2` (WebSocket) | Ditto gateway (port 8090) | basic auth | Live twin changes (§10) | documented, **not used** |
 
 A mock of both services is `scripts/mock-service.bb` (§9).
 
@@ -74,6 +79,13 @@ A `201` without the header, or with a malformed body, is an invalid response.
 
 Wrong credentials are `401` with Keystone's error body
 `{"error": {"code": 401, "title": "Unauthorized", "message": "..."}}`.
+
+The S4T team's guidance is to get a token once and reuse it until a call
+returns `401`, then log in again; the client also renews it shortly before
+`expires_at` (§2.1). Their description of the body names the user, the
+project, the roles and `expires_at`; `issued_at`, which the client also
+requires, is always part of a Keystone v3 token. Reading twins needs no
+special role; accounts and projects are set up per client by the S4T team.
 
 Every Twin API request except `/health` carries the token as
 `X-Auth-Token: <token>`. The Twin API checks tokens against Keystone and
@@ -237,6 +249,35 @@ The twin becomes the same `Device` the HUD shows for the btxr protocol:
 | invalid field | An object or array value, or a number outside `allowed[key].min..max` |
 | actions | The presets of the twin's `profile` (§6) |
 
+### 5.3 What a `cnc_mill` reports
+
+A simulated CNC mill sends new values every 5 s by default. Its `reported`
+object holds:
+
+| Field | Unit | Meaning |
+|---|---|---|
+| `machine_state` | | `running`, `idle`, `stopping`, `maintenance` or `alarm` |
+| `spindle_speed_rpm` | rpm | Actual spindle speed |
+| `torque_nm` | N·m | Cutting load; rises with feed and tool wear |
+| `spindle_power_kw` | kW | Torque × speed |
+| `process_temperature_c` | °C | Heated by spindle power, cooled by coolant |
+| `air_temperature_c` | °C | Ambient air |
+| `vibration_mm_s` | mm/s | Rises with speed and sharply with tool wear |
+| `tool_wear_min` | min | Cutting minutes on the current tool |
+| `tool_life_remaining_min` | min | Against the rated life of 220 min |
+| `parts_produced` | count | Since start |
+| `operating_hours` | h | Since start |
+| `energy_kwh` | kWh | Since start |
+| `alarm_code` | | Empty, or `TWF`, `HDF`, `PWF`, `OSF` (the AI4I 2020 failure modes: tool wear, heat dissipation, power, overstrain) |
+| `alarm_text` | | Plain-language reason for the alarm |
+| `restart_interlock` | | `true` when the machine must be switched off and on before it restarts |
+| `mode`, `run`, `spindle_speed_setpoint_rpm`, `feed_override_pct`, `coolant_on` | | Current control settings |
+
+That is 20 fields, more than the HUD's limit of 16 (api.md §3.2). The HUD shows
+the first 16 in server order, so some control settings may not be shown. The
+machine's fixed data (ratings, rated tool life, location) is in the twin's
+attributes, which the status route does not return yet.
+
 ## 6. Actions
 
 The HUD's actions stay parameterless (spec 10). Each one is a preset in
@@ -381,3 +422,78 @@ notice board, a slow twin (5 s) with a `null` profile, one with an invalid
 body, and a second CNC mill that has never reported (tag 8, writes get `409`).
 Per-twin `_mock` settings: `desired_age_s`, `converge_ms`, `delay_ms` and `raw`
 (D-105).
+
+## 10. Live streams (not used)
+
+The twin store, Eclipse Ditto, pushes every change to a twin as it happens,
+over Server-Sent Events or a WebSocket, through the Ditto gateway on port
+8090. BeastTagXR does not use them (D-115): spec 13 defers live updates, and the
+gateway's only account can change every twin. They are documented here for
+when that changes.
+
+| | SSE | WebSocket |
+|---|---|---|
+| URL | `http://<host>:8090/api/2/things?ids=s4t:<board uuid>` | `ws://<host>:8090/ws/2` |
+| Auth | HTTP basic auth (Ditto gateway account) | HTTP basic auth on the handshake |
+| Best for | One or a few machines, read only | Many machines, one connection |
+
+A twin's Ditto ID is the board UUID with the `s4t:` namespace in front, for
+example `s4t:3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13`. Both streams carry the same
+data as `reported` in the status route (§5), with no polling delay.
+
+### 10.1 Authentication
+
+The streams use the Ditto gateway's own login, **not** a Keystone token: HTTP
+basic auth, `Authorization: Basic <base64 user:password>`. Today the gateway
+has a single account, and that account can also change every twin. A separate
+read-only account is needed before a client is given access; the S4T team
+describes that as a configuration change. Until then, the status route is the
+way to read.
+
+### 10.2 Server-Sent Events
+
+```http
+GET http://<host>:8090/api/2/things?ids=s4t:<board uuid>&fields=thingId,features/telemetry/properties
+Accept: text/event-stream
+Authorization: Basic <base64 user:password>
+```
+
+Several machines share one stream with a comma-separated `ids` list. Each event
+is one `data:` line holding the changed part of the twin as JSON:
+
+```json
+{
+  "thingId": "s4t:3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13",
+  "features": { "telemetry": { "properties": {
+    "machine_state": "running", "spindle_speed_rpm": 1498, "torque_nm": 41.2,
+    "vibration_mm_s": 2.31, "tool_wear_min": 118.4
+  } } }
+}
+```
+
+### 10.3 WebSocket
+
+After connecting, send the text message
+
+```text
+START-SEND-EVENTS?namespaces=s4t
+```
+
+The server answers `START-SEND-EVENTS:ACK`. Then every change arrives as a
+Ditto Protocol message. A new reading looks like this:
+
+```json
+{
+  "topic": "s4t/3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13/things/twin/events/merged",
+  "path": "/features/telemetry/properties",
+  "value": { "machine_state": "running", "spindle_speed_rpm": 1498, "torque_nm": 41.2 },
+  "revision": 413
+}
+```
+
+- The board UUID is the second part of `topic`.
+- Only messages whose `path` starts with `/features/telemetry` carry readings;
+  other paths are operator changes and twin metadata.
+- The gateway keeps an idle connection open for up to one day. After a drop,
+  reconnect and send `START-SEND-EVENTS` again.
+- `revision` is the twin revision, the same counter as in §5.
