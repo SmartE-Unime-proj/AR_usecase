@@ -1,6 +1,5 @@
 #include "network/api_protocol.hpp"
 
-#include "network/api_schema.hpp"
 #include "network/s4t_schema.hpp"
 
 namespace btxr {
@@ -64,7 +63,7 @@ const char* not_found_message(ApiRequestKind kind) {
     return "Not found";
 }
 
-ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response, Protocol protocol) {
+ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response) {
     ApiFailure f;
     f.http_status = response.status;
     const long s = response.status;
@@ -90,41 +89,22 @@ ApiFailure http_failure(const ApiRequest& request, const HttpResponse& response,
     }
     f.detail = "HTTP " + std::to_string(s);
 
-    if (protocol == Protocol::S4t || request.kind == ApiRequestKind::Login) {
-        // S4T and Keystone errors carry only a message (docs/api-s4t.md 3).
-        if (auto message = parse_s4t_error(response.body); message && !message->empty() &&
-                                                           f.kind != FailureKind::Unauthenticated &&
-                                                           f.kind != FailureKind::Redirect) {
-            f.message = *message;
-        }
-        if (s == 422) {
-            // A refused write names each property and why (D-112).
-            if (auto refusal = parse_s4t_refusal(response.body)) {
-                f.message = refusal->message;
-                f.detail += " " + refusal->detail;
-            }
-        } else if (s == 409) {
-            f.message = "Device has not reported yet";
-        } else if (auto detail = parse_s4t_error_detail(response.body)) {
-            f.detail += " " + *detail;
-        }
-        return f;
+    // S4T and Keystone errors carry only a message (docs/api-s4t.md 3).
+    if (auto message = parse_s4t_error(response.body); message && !message->empty() &&
+                                                       f.kind != FailureKind::Unauthenticated &&
+                                                       f.kind != FailureKind::Redirect) {
+        f.message = *message;
     }
-
-    // The structured body refines the message and the retry decision. A 401
-    // stays global whatever the body says.
-    if (auto e = parse_api_error(response.body)) {
-        f.error_code = e->code;
-        f.correlation_id = e->correlation_id;
-        f.detail += " " + e->code;
-        if (f.kind != FailureKind::Unauthenticated && f.kind != FailureKind::Redirect &&
-            !e->message.empty()) {
-            f.message = e->message;
+    if (s == 422) {
+        // A refused write names each property and why (D-112).
+        if (auto refusal = parse_s4t_refusal(response.body)) {
+            f.message = refusal->message;
+            f.detail += " " + refusal->detail;
         }
-        if (f.kind == FailureKind::Service || f.kind == FailureKind::Forbidden ||
-            f.kind == FailureKind::NotFound) {
-            f.transient = e->retryable;
-        }
+    } else if (s == 409) {
+        f.message = "Device has not reported yet";
+    } else if (auto detail = parse_s4t_error_detail(response.body)) {
+        f.detail += " " + *detail;
     }
     return f;
 }
@@ -203,39 +183,21 @@ ActionResult nothing_to_withdraw(const ActionInvocation& invocation) {
 
 } // namespace
 
-std::string request_path(const ApiRequest& request, Protocol protocol) {
-    if (request.kind == ApiRequestKind::Login) {
-        return keystone_tokens_path();
-    }
-    if (protocol == Protocol::S4t) {
-        switch (request.kind) {
-        case ApiRequestKind::ResolveMarker:
-            return s4t_short_id_path(request.marker);
-        case ApiRequestKind::FetchDevice:
-            return s4t_status_path(request.device_id);
-        case ApiRequestKind::Health:
-            return s4t_health_path();
-        case ApiRequestKind::InvokeAction:
-            if (const ActionInvocation* clear = clear_invocation(request)) {
-                return s4t_desired_property_path(request.device_id, clear->clear_property.value_or(""));
-            }
-            return s4t_desired_path(request.device_id);
-        case ApiRequestKind::Login:
-            break;
-        }
-        return {};
-    }
+std::string request_path(const ApiRequest& request) {
     switch (request.kind) {
-    case ApiRequestKind::ResolveMarker:
-        return marker_path(request.marker);
-    case ApiRequestKind::FetchDevice:
-        return device_path(request.device_id);
-    case ApiRequestKind::Health:
-        return health_path();
-    case ApiRequestKind::InvokeAction:
-        return action_invocations_path();
     case ApiRequestKind::Login:
-        break;
+        return keystone_tokens_path();
+    case ApiRequestKind::ResolveMarker:
+        return s4t_short_id_path(request.marker);
+    case ApiRequestKind::FetchDevice:
+        return s4t_status_path(request.device_id);
+    case ApiRequestKind::Health:
+        return s4t_health_path();
+    case ApiRequestKind::InvokeAction:
+        if (const ActionInvocation* clear = clear_invocation(request)) {
+            return s4t_desired_property_path(request.device_id, clear->clear_property.value_or(""));
+        }
+        return s4t_desired_path(request.device_id);
     }
     return {};
 }
@@ -249,12 +211,11 @@ HttpMethod request_method(const ApiRequest& request) {
                : HttpMethod::Get;
 }
 
-std::string request_body(const ApiRequest& request, Protocol protocol) {
+std::string request_body(const ApiRequest& request) {
     if (request.kind != ApiRequestKind::InvokeAction || !request.invocation || clear_invocation(request)) {
         return {};
     }
-    return protocol == Protocol::S4t ? request.invocation->payload
-                                     : serialize_action_invocation(*request.invocation);
+    return request.invocation->payload;
 }
 
 std::string_view to_string(ApiRequestKind kind) {
@@ -308,13 +269,12 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
     }
     r.http_status = outcome->status;
     const long success = request.kind == ApiRequestKind::Login ? 201 : 200;
-    if (const ActionInvocation* clear = clear_invocation(request);
-        clear && context.protocol == Protocol::S4t && outcome->status == 404) {
+    if (const ActionInvocation* clear = clear_invocation(request); clear && outcome->status == 404) {
         r.outcome = nothing_to_withdraw(*clear);
         return r;
     }
     if (outcome->status != success) {
-        r.outcome = http_failure(request, *outcome, context.protocol);
+        r.outcome = http_failure(request, *outcome);
         return r;
     }
 
@@ -326,55 +286,7 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
         f.detail = std::move(detail);
         return f;
     };
-    if (context.protocol == Protocol::S4t || request.kind == ApiRequestKind::Login) {
-        interpret_s4t(r, request, *outcome, context, invalid);
-        return r;
-    }
-    switch (request.kind) {
-    case ApiRequestKind::Login:
-        break; // Handled above.
-    case ApiRequestKind::ResolveMarker: {
-        auto binding = parse_marker_binding(outcome->body, request.marker);
-        if (binding) {
-            r.device_id = binding->device_id;
-            r.outcome = std::move(*binding);
-        } else {
-            r.outcome = invalid(binding.error());
-        }
-        break;
-    }
-    case ApiRequestKind::FetchDevice: {
-        auto device = parse_device(outcome->body, request.device_id);
-        if (device) {
-            r.outcome = std::move(*device);
-        } else {
-            r.outcome = invalid(device.error());
-        }
-        break;
-    }
-    case ApiRequestKind::Health: {
-        auto health = parse_service_health(outcome->body);
-        if (health) {
-            r.outcome = std::move(*health);
-        } else {
-            r.outcome = invalid(health.error());
-        }
-        break;
-    }
-    case ApiRequestKind::InvokeAction: {
-        if (!request.invocation) {
-            r.outcome = invalid("action request without an invocation");
-            break;
-        }
-        auto action = parse_action_result(outcome->body, *request.invocation);
-        if (action) {
-            r.outcome = std::move(*action);
-        } else {
-            r.outcome = invalid(action.error());
-        }
-        break;
-    }
-    }
+    interpret_s4t(r, request, *outcome, context, invalid);
     return r;
 }
 

@@ -755,6 +755,11 @@ Set points, text input, numeric entry, and arbitrary forms are deferred.
 
 ## 11. REST API
 
+**Amendment (D-116).** The client implements only the S4T backend
+([`docs/api-s4t.md`](api-s4t.md)). Where this section and the "S4T variant"
+paragraphs differ, the S4T variant applies; the bearer-token contract described
+here (`docs/api.md`) is kept for reference but no longer implemented.
+
 ### 11.1 General rules
 
 The API shall:
@@ -996,6 +1001,11 @@ Missing required fields shall cause the corresponding response to be rejected.
 ---
 
 ## 12. Authentication and Transport Security
+
+**Amendment (D-116).** Only the Keystone login of the "S4T variant"
+paragraphs is implemented; `BEASTTAGXR_TOKEN` and the JWT handling below are
+no longer used. The logging and transport rules apply to the Keystone token
+and password in the same way.
 
 ### 12.1 Token provisioning
 

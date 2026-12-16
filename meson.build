@@ -20,7 +20,7 @@ threads_dep = dependency('threads')
 # ---------------------------------------------------------------------------
 # Core library: domain logic with no SDL, V4L2, or AprilTag dependency.
 # nlohmann/json is confined to src/config/config.cpp and the network
-# parsing files (api_schema.cpp, s4t_schema.cpp, jwt.cpp).
+# parser (s4t_schema.cpp).
 # ---------------------------------------------------------------------------
 core_sources = files(
   'src/actions/action_invoker.cpp',
@@ -43,7 +43,6 @@ core_sources = files(
   'src/network/device_directory.cpp',
   'src/network/endpoint.cpp',
   'src/network/health_monitor.cpp',
-  'src/network/jwt.cpp',
   'src/network/s4t_schema.cpp',
 )
 
@@ -171,7 +170,6 @@ if doctest_dep.found()
       'tests/unit/test_device_directory.cpp',
       'tests/unit/test_endpoint.cpp',
       'tests/unit/test_health_monitor.cpp',
-      'tests/unit/test_jwt.cpp',
       'tests/unit/test_keyboard.cpp',
       'tests/unit/test_mapping.cpp',
       'tests/unit/test_marker_id.cpp',

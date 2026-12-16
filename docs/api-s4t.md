@@ -3,8 +3,9 @@
 The S4T (Stack4Things) backend is the real device service. It consists of an
 OpenStack Keystone identity service and a Twin API that keeps a digital twin
 of each board. This document describes how BeastTagXR uses it. It is the
-default protocol (`network.protocol: "s4t"`, D-106). The original contract in
-[`api.md`](api.md) remains available as `"btxr"`.
+only protocol: the original contract in [`api.md`](api.md) is no longer
+implemented (D-116), but its general client rules referenced below still
+apply.
 
 The Twin API part follows the S4T team's *Twin API reference* (December 2026),
 which was written from the service's source (`scripts/s4t_twin_api.py`, branch
@@ -235,7 +236,7 @@ A violation rejects the response (api.md §3.3). Other properties, including
 
 ### 5.2 Mapping onto the HUD (D-108)
 
-The twin becomes the same `Device` the HUD shows for the btxr protocol:
+The twin becomes the `Device` the HUD shows:
 
 | Device | From the twin |
 |---|---|
@@ -404,7 +405,7 @@ applies, with these differences:
 
 ## 9. Mock
 
-`scripts/mock-service.bb` (default `--flavor s4t`) serves Keystone on port
+`scripts/mock-service.bb` serves Keystone on port
 5001 and the Twin API on 8892 from `scripts/mock-s4t-data.json`, following
 §2–§7, plus the draft lookup of §4:
 

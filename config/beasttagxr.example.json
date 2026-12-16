@@ -53,7 +53,6 @@
   },
 
   "network": {
-    "protocol": "s4t",
     "base_url": "https://example.invalid",
     "auth_url": "https://example.invalid/v3",
     "keystone": {

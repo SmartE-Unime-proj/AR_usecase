@@ -67,12 +67,6 @@ struct HudConfig {
     double camera_feed_brightness = 0.8;
 };
 
-// Device-service protocol (D-106): S4T (Keystone + Twin API, docs/api-s4t.md)
-// or the original contract (docs/api.md).
-enum class Protocol { S4t, Btxr };
-
-std::string_view to_string(Protocol protocol);
-
 // Non-secret Keystone login settings. The user name and password come from
 // the environment (spec 12.1).
 struct KeystoneConfig {
@@ -97,19 +91,18 @@ struct S4tActionPreset {
 using S4tMarkerMap = std::map<std::string, std::map<int, std::string>>;
 
 struct NetworkConfig {
-    Protocol protocol = Protocol::S4t;
-    // Twin API (s4t) or device service (btxr).
+    // Twin API (docs/api-s4t.md).
     std::string base_url = "https://example.invalid";
-    // Keystone identity API including the version, like OS_AUTH_URL (s4t only).
+    // Keystone identity API including the version, like OS_AUTH_URL.
     std::string auth_url = "https://example.invalid/v3";
     KeystoneConfig keystone;
-    // Twin profile -> presets (s4t only).
+    // Twin profile -> presets.
     std::map<std::string, std::vector<S4tActionPreset>> s4t_actions;
-    // s4t only: markers bound without a request (D-113).
+    // Markers bound without a request (D-113).
     S4tMarkerMap s4t_markers;
-    // s4t only: look unmapped markers up with the draft short-ID route.
+    // Look unmapped markers up with the draft short-ID route.
     bool s4t_short_id_lookup = false;
-    // s4t only: poll a selected twin this often while a desired value is
+    // Poll a selected twin this often while a desired value is
     // pending; 0 disables polling (D-114).
     int s4t_poll_interval_ms = 2000;
     int request_timeout_ms = 3000;

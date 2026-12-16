@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The original `btxr` device-service protocol (`docs/api.md`) and its
+  bearer-token authentication (`BEASTTAGXR_TOKEN`), together with
+  `scripts/mock-service.bb --flavor btxr` and
+  `config/beasttagxr.mock-btxr.json` (D-116). S4T is the only protocol;
+  `docs/api.md` is kept for reference. A configuration that still sets
+  `network.protocol` now fails at startup: delete the key.
+
 ### Changed
 
 - The S4T client now follows the S4T team's Twin API reference
@@ -21,8 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `network.s4t_markers` (D-113). The draft short-ID lookup is off unless
   `network.s4t_short_id_lookup` is true.
 
-- The default device-service protocol is now S4T. Configurations for the
-  original service need `"network": {"protocol": "btxr"}` (D-106).
+- The default device-service protocol is now S4T (D-106); the original one
+  has since been removed (D-116).
 
 ### Added
 

@@ -16,9 +16,9 @@
 
 namespace btxr {
 
-// How the token is sent: `Authorization: Bearer` (btxr), `X-Auth-Token`
-// (S4T Twin API), or not at all (Keystone login, D-107).
-enum class TokenHeader { Bearer, XAuthToken, None };
+// How the token is sent: `X-Auth-Token` (Twin API), or not at all
+// (Keystone login, D-107).
+enum class TokenHeader { XAuthToken, None };
 
 struct HttpClientConfig {
     Endpoint endpoint;
@@ -26,7 +26,7 @@ struct HttpClientConfig {
     std::size_t max_response_bytes = 65536;
     bool verify_certificate = true;
     std::string user_agent;
-    TokenHeader token_header = TokenHeader::Bearer;
+    TokenHeader token_header = TokenHeader::XAuthToken;
     // Keystone only: copy the X-Subject-Token response header into the result.
     bool capture_subject_token = false;
 };

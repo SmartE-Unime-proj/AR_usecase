@@ -73,36 +73,27 @@ Record the date, commit, camera, and display for each run.
 
 - [ ] All stderr lines are valid JSON (`beasttagxr ... 2>&1 >/dev/null | jq -c .`)
 - [ ] `--log-level debug` adds `pipeline_stats` records every 10 s
-- [ ] With `BEASTTAGXR_TOKEN` set, only `"present": true` is logged and never the value
-- [ ] `--require-auth` without the variable exits with status 2
+- [ ] With `BEASTTAGXR_USERNAME` and `BEASTTAGXR_PASSWORD` set, only their presence is logged, never the values
+- [ ] `--require-auth` without the variables exits with status 2
 
 ## Phase 2: REST panel display
 
-Start the mock service first: `scripts/mock-service.bb --flavor btxr` (it logs every
-request to stderr). Print tags 0–7 with `--site building-a`. Unless stated
-otherwise, run
-`BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock-btxr.json --camera /dev/videoN`.
+Start the S4T mock first: `scripts/mock-service.bb` (it logs every request to
+stderr). Print tags 0–8 with `--site building-a`. Unless stated otherwise, run
+`BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/videoN`.
+The btxr items of this section were removed with that protocol (D-116); the
+per-tag data checks are in the S4T section below.
 
 ### Configuration and authentication
 
 - [ ] `--base-url http://example.org` exits with status 2 and explains the HTTPS policy
-- [ ] `--base-url http://127.0.0.1:8765` without `--dev-network` exits with status 2
-- [ ] Without `BEASTTAGXR_TOKEN`: `network_disabled` is logged, rings have an amber `!`, no panel opens after dwell, and the top-right indicator asks for `BEASTTAGXR_TOKEN`
-- [ ] With a real JWT, `token_claims` logs subject, issuer, audience and expiry, and never the token (`grep` the logs for its first characters)
-- [ ] `BEASTTAGXR_TOKEN=expired`: the startup health probe logs `authentication_rejected` before any tag is seen, all rings are unavailable, no panel opens, and the indicator asks to reauthenticate and restart
+- [ ] `--base-url http://127.0.0.1:8892` without `--dev-network` exits with status 2
+- [ ] A configuration that still sets `network.protocol` exits with status 2 and says the key was removed
 
 ### Device data
 
-- [ ] Tag 0 (laser cutter): green ring, and after dwell a panel titled "Laser Cutter" with status "Available", four fields and "Updated 2026-11-09 11:40:00Z"
-- [ ] Tag 1 (3D printer): amber ring and status "Filament low"
-- [ ] Tag 2 (compressor): red ring; "Pressure" and "Operating hours" show an amber `Invalid`; `field_invalid` is logged twice
-- [ ] Tag 3 resolves to the same laser cutter: the mock logs only one `GET /devices/laser-cutter`
-- [ ] Tag 7 (notice board, no name): blue ring, panel titled "Tag 7"
-- [ ] Tag 4 (unbound): warning ring; panel "Unavailable" with reason "Tag 4 is not registered"
-- [ ] Tag 5 (slow device): pulsing gray ring and no panel while loading; after about 3 s, "Service timed out"; after about 10 s more it is retried automatically
-- [ ] Tag 6 (broken response): "Invalid service response"; `request_failed` logs `device.status is required`
 - [ ] A selected tag whose panel was dwell-opened while loading shows its panel as soon as the data arrives
-- [ ] `R` on a live tag shows "Refreshing tag N", keeps the data visible, and the mock logs a new device request
+- [ ] `R` on a live tag shows "Refreshing tag N", keeps the data visible, and the mock logs a new `/status` request
 - [ ] Stopping the mock service, then pressing `R` on a live tag: the data stays and a "Refresh failed" notification appears
 - [ ] Starting the client before the mock service: rings recover within about 10 s once the service is up
 - [ ] Detection, rendering and selection stay fluid while requests time out
@@ -116,7 +107,7 @@ otherwise, run
 - [ ] With no tag in view, the dot at the top left of the safe area pulses about once per second
 - [ ] With the mock running, the dot turns from gray to green within a second of startup (`server_state_changed` `reachable`)
 - [ ] Stopping the mock turns the dot amber within one `network.health_interval_ms`; restarting it turns it green again
-- [ ] Without `BEASTTAGXR_TOKEN` the dot is amber and `--log-level debug` shows no `/health` requests; with `expired` it is red
+- [ ] Without the credentials the dot is amber, but `--log-level debug` still shows `/health` requests (the endpoint needs no token); with a wrong password it is red
 - [ ] Covering the camera does not stop the pulse; unplugging it stops the pulse before the camera error appears
 - [ ] The crosshair sits at the mapped frame center: a tag placed on it is selected, and it moves with offset and scale in calibration
 - [ ] Faint corner brackets mark the safe area; `hud.show_safe_area: false` and `hud.show_center_marker: false` hide them
@@ -185,34 +176,17 @@ Start the S4T mock: `scripts/mock-service.bb` (Keystone on 5001, Twin API on
 
 ## Phase 3: mock actions
 
-Same setup as phase 2. The mock keeps device state in memory, so restart it
-to start over. Device versions and statuses below assume a fresh mock.
+The btxr action items were removed with that protocol (D-116); action
+invocation against the S4T mock is in the S4T section above. These still
+apply:
 
-### Menu and styling
-
-- [ ] Tag 0 (laser cutter): the panel lists "Start test", "Stop test" and "Log daily inspection", with the first highlighted and the footer hint "Up/Down, Enter: run"
-- [ ] "Start test" and "Stop test" have an amber bar and `!` (command); "Log daily inspection" has neither (acknowledge)
-- [ ] "Stop test" is dimmed with "No test running"
-- [ ] Down/Up (and Tab/Shift+Tab) move the highlight and wrap around; with the panel closed they do nothing
-- [ ] Tags 2 and 7: the compressor shows two actions (one disabled, "Pressure too high"); the notice board has no menu and no hint
 - [ ] Dwell never invokes anything: the mock logs no `POST` while tags are only looked at
-
-### Invocation
-
-- [ ] Enter on "Start test": the row shows "Sending..." then "Accepted: Test running"; a green notification "Laser Cutter: Start test - Accepted: Test running" appears; the mock logs a `new` action and a following `GET /devices/laser-cutter`
-- [ ] After the refresh the ring turns blue, the status is "Test running", "Start test" is disabled and "Stop test" is enabled; the highlight stays on the same action
-- [ ] Enter on "Stop test" works without a `409` (the refresh rebound the version); the status returns to "Available"
-- [ ] Enter on a disabled action shows "Action disabled: <reason>" and the mock logs no `POST`
-- [ ] Tag 1 (3D printer), "Pause print": the row and notification show "Failed: Printer is changing layers; try again" in red
-- [ ] Tag 1, "Request filament": after about 3 s the row shows "Unknown outcome - Enter to retry" in amber, and the notification never reports success
-- [ ] Enter again on "Request filament": the mock logs `replayed` with the same key, and the row shows "Accepted: Filament ordered"
-- [ ] Activate "Request filament" (on a fresh mock), then turn to another tag before it times out: the notification names "3D Printer"
-- [ ] Enter twice quickly on the same device: the second shows "An action is already pending on ..."
+- [ ] Down/Up (and Tab/Shift+Tab) move the highlight and wrap around; with the panel closed they do nothing
 - [ ] Cover the selected tag (LOST) and press Enter: "Tag lost: action not sent", no `POST`
-- [ ] After running an action, restart the mock (versions reset) and press Enter on an enabled action without refreshing: a `409` "Device state has changed; refresh and retry" failure, followed by a refresh
+- [ ] Enter twice quickly on the same twin: the second shows "An action is already pending on ..."
 
 ### Audit log
 
 - [ ] `action_requested` and `action_completed` (component `action`) include subject, device id and name, action id, instance id, client request id, site/family/tag, requested_at, outcome, HTTP status, device version and latency
 - [ ] `client_request_id` values are lowercase UUIDv7 (`xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx`) and the retry reuses the original one
-- [ ] `BEASTTAGXR_TOKEN` never appears in the logs
+- [ ] Neither the Keystone token nor `BEASTTAGXR_PASSWORD` appears in the logs

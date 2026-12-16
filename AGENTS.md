@@ -24,7 +24,7 @@ phases are implemented.
 |---|---|
 | `docs/BeastTagXR-Specification.md` | Authoritative requirements. Phases are in section 22 |
 | `docs/api-s4t.md` | The S4T backend (Keystone + Twin API), the default protocol |
-| `docs/api.md` | Formal REST API contract of the `btxr` protocol (`docs/openapi.yaml` is the machine-readable form) |
+| `docs/api.md` | Historical contract of the removed `btxr` protocol; §1, §3, §7, §10 still hold the general client rules |
 | `docs/architecture.md` | How the code is structured and how data flows |
 | `docs/decisions.md` | Log of implementation decisions (D-NNN) |
 | `docs/configuration.md` | Every config key and CLI option |
@@ -60,8 +60,6 @@ build/beasttagxr --print-config --config config/beasttagxr.example.json
 scripts/make-tag-sheet.bb --ids 0-11 --size 50 --site building-a --output tags.pdf
 scripts/mock-service.bb                      # S4T mock: Keystone :5001, Twin API :8892 (docs/api-s4t.md 9)
 BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev build/beasttagxr --config config/beasttagxr.mock.json
-scripts/mock-service.bb --flavor btxr        # mock of the docs/api.md contract
-BEASTTAGXR_TOKEN=dev-token build/beasttagxr --config config/beasttagxr.mock-btxr.json
 ```
 
 Before handing work back: the build must succeed with **both** Clang and
@@ -79,7 +77,7 @@ clang-tidy must report no new warnings.
   boundary.
 - **No third-party types in public headers** (D-020, spec 15.2). Use pimpl
   or opaque fields. nlohmann/json is used only in `src/config/config.cpp`
-  and the network parsers (`src/network/api_schema.cpp`, `src/network/jwt.cpp`).
+  and the Twin API parser (`src/network/s4t_schema.cpp`).
   Do not use it in the logger.
 - `Application` is the only coordinator. Composition logic belongs in
   `build_scene()` (core), drawing in `Renderer` (shell).

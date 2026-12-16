@@ -1,3 +1,4 @@
+# Historical (D-116): the client no longer implements this contract.
 # Machine-readable form of docs/api.md. docs/api.md is normative for rules
 # that JSON Schema cannot express (identity echo, field-level invalidation,
 # unknown severities, code-point lengths, client behaviour).

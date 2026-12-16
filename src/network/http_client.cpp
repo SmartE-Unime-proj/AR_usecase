@@ -63,9 +63,6 @@ cpr::Header HttpClient::Impl::headers(const std::string& token, bool json_body) 
     cpr::Header h{{"Accept", "application/json"}};
     if (!token.empty()) {
         switch (config.token_header) {
-        case TokenHeader::Bearer:
-            h.emplace("Authorization", "Bearer " + token);
-            break;
         case TokenHeader::XAuthToken:
             h.emplace("X-Auth-Token", token);
             break;

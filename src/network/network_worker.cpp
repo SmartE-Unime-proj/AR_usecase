@@ -62,11 +62,11 @@ void NetworkWorker::run() {
 }
 
 ApiResult NetworkWorker::perform(const ApiRequest& request) {
-    const std::string path = request_path(request, context_.protocol);
+    const std::string path = request_path(request);
     HttpOutcome outcome;
     switch (request_method(request)) {
     case HttpMethod::Post:
-        outcome = client_->post(path, request_body(request, context_.protocol), stop_);
+        outcome = client_->post(path, request_body(request), stop_);
         break;
     case HttpMethod::Delete:
         outcome = client_->del(path, stop_);
@@ -84,8 +84,8 @@ ApiResult NetworkWorker::login(const ApiRequest& request) {
     if (!auth_client_ || !credentials_) {
         return local_failure(request, FailureKind::Transport, "Login is not configured");
     }
-    HttpOutcome outcome = auth_client_->post(request_path(request, context_.protocol),
-                                             serialize_keystone_login(*credentials_), stop_);
+    HttpOutcome outcome =
+        auth_client_->post(request_path(request), serialize_keystone_login(*credentials_), stop_);
     ApiResult result = interpret_response(request, outcome, context_);
     if (outcome && outcome->subject_token) {
         if (std::holds_alternative<LoginResult>(result.outcome)) {

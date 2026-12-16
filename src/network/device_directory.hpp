@@ -34,9 +34,6 @@ struct DeviceView {
 struct DirectoryConfig {
     Millis retry_after{10000};    // Minimum wait before retrying a transient failure.
     std::size_t max_entries = 64; // Per cache (bindings and devices).
-    // S4T (D-107): a 401 starts a new login instead of rejecting the session.
-    // The AuthSession owns the decision and reports it through set_auth().
-    bool reauthenticate = false;
     // S4T (D-113): markers bound to a twin without a request.
     std::unordered_map<MarkerId, std::string, MarkerIdHash> static_bindings;
     // Whether other markers are resolved with a request. Without it they are
@@ -48,8 +45,7 @@ struct DirectoryConfig {
 
 struct DirectoryUpdate {
     bool stale = false;          // The result did not match a pending request.
-    bool auth_rejected = false;  // This result switched the state to Rejected.
-    bool auth_lost = false;      // Re-authentication only: a 401 started a new login.
+    bool auth_lost = false;      // A 401: a new login is due (D-107).
     bool refresh_failed = false; // A refresh failed; previous data was kept.
 };
 

@@ -136,7 +136,7 @@ TEST_CASE("unavailable: warning ring and an explicit unavailable panel") {
     CHECK(panel.fields[0].value == "Tag 7 is not registered");
 }
 
-TEST_CASE("without a token: unavailable rings, no panels, and a global indicator") {
+TEST_CASE("without credentials: unavailable rings, no panels, and a global indicator") {
     Fixture f;
     f.in.auth = AuthState::Missing;
     f.view({DeviceViewState::Unavailable, nullptr, "", "Not authenticated", false});
@@ -144,22 +144,17 @@ TEST_CASE("without a token: unavailable rings, no panels, and a global indicator
     CHECK(s.rings[0].warning);
     CHECK_FALSE(s.panel);
     const SceneNotification status = required(s.connection_status);
-    CHECK(status.text.find("BEASTTAGXR_TOKEN") != std::string::npos);
+    CHECK(status.text.find("BEASTTAGXR_USERNAME") != std::string::npos);
 }
 
-TEST_CASE("Keystone login: credential hints, and data stays visible while logging in again") {
+TEST_CASE("Keystone login: rejection hint, and data stays visible while logging in again") {
     Fixture f;
-    f.in.keystone = true;
-    f.in.auth = AuthState::Missing;
     f.view({DeviceViewState::Unavailable, nullptr, "", "Not authenticated", false});
-    CHECK(required(f.build().connection_status).text.find("BEASTTAGXR_USERNAME") != std::string::npos);
-
     f.in.auth = AuthState::Rejected;
     CHECK(required(f.build().connection_status).text.find("Login rejected") != std::string::npos);
 
     Fixture g;
     g.live();
-    g.in.keystone = true;
     g.in.auth = AuthState::Authenticating;
     Scene s = g.build();
     CHECK(s.panel.has_value());

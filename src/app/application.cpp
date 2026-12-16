@@ -111,10 +111,6 @@ void log_mapping(std::string_view event, const MappingConfig& m) {
 
 DirectoryConfig directory_config(const Config& c) {
     DirectoryConfig d;
-    if (c.network.protocol != Protocol::S4t) {
-        return d;
-    }
-    d.reauthenticate = true;
     // Short IDs come from the configuration until the service has them (D-113).
     for (const auto& [site, tags] : c.network.s4t_markers) {
         for (const auto& [tag, uuid] : tags) {
@@ -124,10 +120,6 @@ DirectoryConfig directory_config(const Config& c) {
     d.lookup_unmapped = c.network.s4t_short_id_lookup;
     d.poll_interval = Millis{c.network.s4t_poll_interval_ms};
     return d;
-}
-
-bool authentication_present(const Config& c, const ApplicationOptions& o) {
-    return c.network.protocol == Protocol::S4t ? o.credentials.has_value() : !o.token.empty();
 }
 
 AuthSessionConfig auth_session_config(const Config& c) {
@@ -141,10 +133,10 @@ AuthSessionConfig auth_session_config(const Config& c) {
 Application::Application(Config config, ApplicationOptions options)
     : config_(std::move(config)), options_(std::move(options)), tracker_(tracker_config(config_)),
       selection_(selection_config(config_)),
-      directory_(directory_config(config_), authentication_present(config_, options_)),
-      health_(HealthConfig{Millis{config_.network.health_interval_ms}, !keystone()}),
-      auth_(auth_session_config(config_), keystone() && options_.credentials.has_value()),
-      mapping_(config_.mapping), camera_feed_(config_.hud.camera_feed) {
+      directory_(directory_config(config_), options_.credentials.has_value()),
+      health_(HealthConfig{Millis{config_.network.health_interval_ms}}),
+      auth_(auth_session_config(config_), options_.credentials.has_value()), mapping_(config_.mapping),
+      camera_feed_(config_.hud.camera_feed) {
     input_adapters_.push_back(&keyboard_);
 }
 
@@ -238,8 +230,8 @@ bool Application::initialize() {
 bool Application::start_network() {
     // Without a token or credentials the HUD runs unauthenticated and sends
     // no requests (spec 12.1).
-    if (!authentication_present(config_, options_)) {
-        log::warn("network", "network_disabled", {{"reason", keystone() ? "no_credentials" : "no_token"}});
+    if (!options_.credentials.has_value()) {
+        log::warn("network", "network_disabled", {{"reason", "no_credentials"}});
         return true;
     }
     auto endpoint = check_transport_policy(config_.network);
@@ -251,49 +243,39 @@ bool Application::start_network() {
     HttpClientConfig http{*endpoint, config_.network.request_timeout_ms,
                           static_cast<std::size_t>(config_.network.maximum_response_bytes),
                           config_.network.verify_certificate, "BeastTagXR/" BTXR_VERSION};
-    std::unique_ptr<HttpClient> auth_client;
-    if (keystone()) {
-        auto auth_endpoint = check_auth_url_policy(config_.network);
-        if (!auth_endpoint) {
-            log::error("network", "endpoint_rejected", {{"error", auth_endpoint.error()}});
-            return false;
-        }
-        HttpClientConfig auth = http;
-        auth.endpoint = *auth_endpoint;
-        auth.token_header = TokenHeader::None;
-        auth.capture_subject_token = true;
-        auto created = HttpClient::create(auth, {});
-        if (!created) {
-            log::error("network", "http_client_failed", {{"error", created.error()}});
-            std::fprintf(stderr, "beasttagxr: %s\n", created.error().c_str());
-            return false;
-        }
-        auth_client = std::move(*created);
-        http.token_header = TokenHeader::XAuthToken;
+    auto auth_endpoint = check_auth_url_policy(config_.network);
+    if (!auth_endpoint) {
+        log::error("network", "endpoint_rejected", {{"error", auth_endpoint.error()}});
+        return false;
     }
-    auto client = HttpClient::create(http, options_.token);
-    // The header list inside the client now holds the only copy.
-    options_.token.clear();
-    options_.token.shrink_to_fit();
+    HttpClientConfig auth = http;
+    auth.endpoint = *auth_endpoint;
+    auth.token_header = TokenHeader::None;
+    auth.capture_subject_token = true;
+    auto auth_client = HttpClient::create(auth, {});
+    if (!auth_client) {
+        log::error("network", "http_client_failed", {{"error", auth_client.error()}});
+        std::fprintf(stderr, "beasttagxr: %s\n", auth_client.error().c_str());
+        return false;
+    }
+    auto client = HttpClient::create(http, {});
     if (!client) {
         log::error("network", "http_client_failed", {{"error", client.error()}});
         std::fprintf(stderr, "beasttagxr: %s\n", client.error().c_str());
         return false;
     }
     // The worker keeps the only copy of the credentials.
-    network_ = std::make_unique<NetworkWorker>(
-        std::move(*client), std::move(auth_client),
-        ProtocolContext{config_.network.protocol, config_.network.s4t_actions},
-        std::exchange(options_.credentials, std::nullopt));
+    network_ = std::make_unique<NetworkWorker>(std::move(*client), std::move(*auth_client),
+                                               ProtocolContext{config_.network.s4t_actions},
+                                               std::exchange(options_.credentials, std::nullopt));
     log::info("network", "network_ready",
-              {{"protocol", to_string(config_.network.protocol)},
-               {"base_url", config_.network.base_url},
-               {"auth_url", keystone() ? config_.network.auth_url : ""},
+              {{"base_url", config_.network.base_url},
+               {"auth_url", config_.network.auth_url},
                {"development_mode", config_.network.development_mode},
                {"verify_certificate", config_.network.verify_certificate},
                {"request_timeout_ms", config_.network.request_timeout_ms},
-               {"mapped_markers", keystone() ? directory_config(config_).static_bindings.size() : 0},
-               {"short_id_lookup", keystone() && config_.network.s4t_short_id_lookup}});
+               {"mapped_markers", directory_config(config_).static_bindings.size()},
+               {"short_id_lookup", config_.network.s4t_short_id_lookup}});
     return true;
 }
 
@@ -573,7 +555,7 @@ void Application::sync_devices(TimePoint now) {
 
 void Application::submit_requests(TimePoint now) {
     std::vector<ApiRequest> requests;
-    if (network_ && keystone()) {
+    if (network_) {
         // A login goes first: the worker is first-in, first-out, so every
         // request queued after it carries the new token.
         if (auto login = auth_.due(now)) {
@@ -584,7 +566,7 @@ void Application::submit_requests(TimePoint now) {
     std::ranges::move(actions_.take_requests(), std::back_inserter(requests));
     std::ranges::move(directory_.take_requests(), std::back_inserter(requests));
     if (network_) {
-        if (auto probe = health_.due(now, directory_.auth())) {
+        if (auto probe = health_.due(now)) {
             requests.push_back(std::move(*probe));
         }
     }
@@ -592,7 +574,7 @@ void Application::submit_requests(TimePoint now) {
         if (request.kind == ApiRequestKind::InvokeAction) {
             log_action_requested(request);
         }
-        const std::string path = request_path(request, config_.network.protocol);
+        const std::string path = request_path(request);
         const std::uint64_t id = request.id;
         const std::string_view kind = to_string(request.kind);
         if (network_ && network_->submit(request)) {
@@ -662,8 +644,6 @@ void Application::handle_result(const ApiResult& result, TimePoint now) {
                    {"device_id", result.device_id},
                    {"failure", to_string(f->kind)},
                    {"http_status", f->http_status},
-                   {"error_code", f->error_code},
-                   {"correlation_id", f->correlation_id},
                    {"message", f->message},
                    {"detail", f->detail},
                    {"transient", f->transient},
@@ -699,7 +679,6 @@ void Application::handle_health_result(const ApiResult& result, TimePoint now) {
                 {"state", to_string(after)},
                 {"failure", f ? to_string(f->kind) : ""},
                 {"http_status", f ? f->http_status : result.http_status},
-                {"error_code", f ? f->error_code : ""},
                 {"detail", f ? f->detail : ""},
                 {"latency_ms", result.latency_ms}});
 }
@@ -735,10 +714,7 @@ void Application::handle_action_result(const ApiResult& result, TimePoint now) {
                 {"requested_at", requested_at},
                 {"outcome", to_string(c->state)},
                 {"http_status", f ? f->http_status : result.http_status},
-                {"error_code", f ? f->error_code : ""},
-                {"correlation_id", f      ? f->correlation_id
-                                   : done ? done->correlation_id
-                                          : ""},
+                {"correlation_id", done ? done->correlation_id : ""},
                 {"failure", f ? to_string(f->kind) : ""},
                 {"detail", f ? f->detail : ""},
                 {"device_version", c->device_version},
@@ -876,13 +852,9 @@ void Application::handle_login_result(const ApiResult& result, TimePoint now) {
                {"latency_ms", result.latency_ms}});
 }
 
-// A 401 from the device service: without re-authentication the directory has
-// already rejected the session; with it, the AuthSession decides (D-107).
+// A 401 from the Twin API: the AuthSession decides whether to log in again
+// (D-107).
 void Application::handle_auth_update(const DirectoryUpdate& update, const ApiResult& result, TimePoint now) {
-    if (update.auth_rejected) {
-        report_auth_rejected(result, now);
-        return;
-    }
     if (!update.auth_lost) {
         return;
     }
@@ -897,8 +869,7 @@ void Application::handle_auth_update(const DirectoryUpdate& update, const ApiRes
 
 void Application::report_auth_rejected(const ApiResult& result, TimePoint now) {
     const ApiFailure* f = result.failure();
-    log::error("auth", "authentication_rejected",
-               {{"http_status", f ? f->http_status : 0}, {"error_code", f ? f->error_code : ""}});
+    log::error("auth", "authentication_rejected", {{"http_status", f ? f->http_status : 0}});
     notify(result.kind == ApiRequestKind::Login ? "Login rejected: device data hidden"
                                                 : "Authentication rejected: device data hidden",
            now, kErrorColor);
@@ -912,9 +883,7 @@ void Application::refresh_selected(TimePoint now) {
     if (!directory_.refresh(*selected, now)) {
         switch (directory_.auth()) {
         case AuthState::Missing:
-            notify(keystone() ? "No credentials: device data unavailable"
-                              : "No token: device data unavailable",
-                   now, kWarnColor);
+            notify("No credentials: device data unavailable", now, kWarnColor);
             break;
         case AuthState::Authenticating:
             notify("Logging in: try again shortly", now, kWarnColor);
@@ -970,7 +939,6 @@ void Application::render(TimePoint now) {
     in.tracks = tracker_.confirmed_tracks();
     in.selection = selection_.state();
     in.auth = directory_.auth();
-    in.keystone = keystone();
     in.highlighted_action = menu_.highlighted();
     if (in.selection.selected) {
         const DeviceView view = directory_.view(*in.selection.selected);

@@ -1,5 +1,11 @@
 # BeastTagXR Device Service API
 
+> **Historical.** The client no longer implements this contract (the `btxr`
+> protocol, D-116); the S4T backend in [`api-s4t.md`](api-s4t.md) is the only
+> one. The general client rules that `api-s4t.md` refers to still apply:
+> transport (§1), error classification (§3), client behaviour (§7) and the
+> health dot (§10). Everything else here describes the removed protocol.
+
 Version 1 (`schema_version: 1`). This is the formal REST contract between the
 BeastTagXR client and the device service (spec 3.1, 11). It refines spec
 section 11 with exact field rules. If this document and the

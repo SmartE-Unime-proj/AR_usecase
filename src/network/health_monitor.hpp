@@ -27,10 +27,8 @@ enum class ServerState {
 std::string_view to_string(ServerState state);
 
 struct HealthConfig {
+    // /health needs no token, so it is probed in every authentication state.
     Millis interval{10000};
-    // False for S4T, whose /health needs no token: it is probed in every
-    // authentication state.
-    bool requires_auth = true;
 };
 
 class HealthMonitor {
@@ -45,7 +43,7 @@ public:
     explicit HealthMonitor(HealthConfig config) : config_(config) {}
 
     // Returns a probe when one is due. The first is due immediately.
-    std::optional<ApiRequest> due(TimePoint now, AuthState auth);
+    std::optional<ApiRequest> due(TimePoint now);
 
     // Results of other kinds or of an abandoned probe are ignored.
     void apply(const ApiResult& result, TimePoint now);

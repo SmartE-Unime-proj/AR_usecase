@@ -36,9 +36,7 @@ DeviceView unavailable(std::string reason, std::string device_id = {}) {
 
 DeviceDirectory::DeviceDirectory(DirectoryConfig config, bool token_present)
     // config_ is declared, and so initialized, before auth_.
-    : config_(std::move(config)), auth_(!token_present           ? AuthState::Missing
-                                        : config_.reauthenticate ? AuthState::Authenticating
-                                                                 : AuthState::Active) {}
+    : config_(std::move(config)), auth_(token_present ? AuthState::Authenticating : AuthState::Missing) {}
 
 void DeviceDirectory::clear() {
     bindings_.clear();
@@ -211,20 +209,14 @@ DirectoryUpdate DeviceDirectory::apply(const ApiResult& result, TimePoint now) {
     }
     const ApiFailure* failure = result.failure();
     if (failure && failure->kind == FailureKind::Unauthenticated) {
-        if (config_.reauthenticate) {
-            // Keep the data and request again once the new login succeeds.
-            forget(result);
-            if (auth_ == AuthState::Active) {
-                auth_ = AuthState::Authenticating;
-                update.auth_lost = true;
-            }
-            return update;
+        // A 401 starts a new login instead of rejecting the session (D-107);
+        // the AuthSession decides and reports through set_auth(). Keep the
+        // data and request again once the new login succeeds.
+        forget(result);
+        if (auth_ == AuthState::Active) {
+            auth_ = AuthState::Authenticating;
+            update.auth_lost = true;
         }
-        // The token is no longer accepted: hide every sensitive value and stop
-        // issuing requests (spec 12.2).
-        auth_ = AuthState::Rejected;
-        clear();
-        update.auth_rejected = true;
         return update;
     }
 

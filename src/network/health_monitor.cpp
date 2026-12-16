@@ -18,10 +18,7 @@ std::string_view to_string(ServerState state) {
     return "unknown";
 }
 
-std::optional<ApiRequest> HealthMonitor::due(TimePoint now, AuthState auth) {
-    if (config_.requires_auth && auth != AuthState::Active) {
-        return std::nullopt;
-    }
+std::optional<ApiRequest> HealthMonitor::due(TimePoint now) {
     if (pending_ != 0 && now - sent_at_ < config_.interval * kStaleIntervals) {
         return std::nullopt;
     }

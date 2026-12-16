@@ -161,7 +161,8 @@ TEST_CASE("demonstration camera feed settings") {
 TEST_CASE("network configuration and transport policy") {
     Config c;
     CHECK_FALSE(c.network.development_mode);
-    auto r = apply_json_config(c, R"({"network": {"protocol": "btxr", "base_url": "http://127.0.0.1:8765",
+    auto r = apply_json_config(c, R"({"network": {"base_url": "http://127.0.0.1:8765",
+                                                  "auth_url": "http://127.0.0.1:5001/v3",
                                                   "development_mode": true, "verify_certificate": false}})");
     REQUIRE(r.has_value());
     CHECK(r->empty());
@@ -226,20 +227,21 @@ TEST_CASE("fallback font setting") {
     CHECK(to_json(c).find(R"("fallback_font": "none")") != std::string::npos);
 }
 
-TEST_CASE("S4T protocol is the default and btxr can be selected") {
+TEST_CASE("Keystone defaults; the removed network.protocol key is an error") {
     Config c;
-    CHECK(c.network.protocol == Protocol::S4t);
     CHECK(c.network.keystone.user_domain == "Default");
     CHECK(c.network.keystone.project_domain == "Default");
     CHECK(c.network.keystone.project.empty());
     CHECK(c.network.keystone.relogin_margin_s == 60);
     CHECK(c.network.s4t_actions.empty());
 
-    REQUIRE(apply_json_config(c, R"({"network": {"protocol": "btxr"}})").has_value());
-    CHECK(c.network.protocol == Protocol::Btxr);
-    CHECK_FALSE(apply_json_config(c, R"({"network": {"protocol": "soap"}})").has_value());
-    CHECK(to_string(Protocol::S4t) == "s4t");
-    CHECK(to_json(Config{}).find(R"("protocol": "s4t")") != std::string::npos);
+    // Removed with btxr (D-116): an error, not an unknown-key warning.
+    for (const char* json : {R"({"network": {"protocol": "btxr"}})", R"({"network": {"protocol": "s4t"}})"}) {
+        auto r = apply_json_config(c, json);
+        REQUIRE_FALSE(r.has_value());
+        CHECK(r.error().find("network.protocol was removed") != std::string::npos);
+    }
+    CHECK(to_json(Config{}).find(R"("protocol")") == std::string::npos);
 }
 
 TEST_CASE("Keystone settings and the auth_url transport policy") {
@@ -262,10 +264,6 @@ TEST_CASE("Keystone settings and the auth_url transport policy") {
     auto plain = validate(c);
     REQUIRE_FALSE(plain.has_value());
     CHECK(plain.error().find("network.auth_url") != std::string::npos);
-
-    // The Keystone URL is not used with the btxr protocol.
-    c.network.protocol = Protocol::Btxr;
-    CHECK(validate(c).has_value());
 
     c = {};
     c.network.keystone.relogin_margin_s = -1;

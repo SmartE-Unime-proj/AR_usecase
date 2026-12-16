@@ -3,13 +3,9 @@
 #include "capture/v4l2_camera.hpp"
 #include "config/config.hpp"
 #include "diagnostics/log.hpp"
-#include "network/jwt.hpp"
 
-#include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,7 +17,6 @@
 
 namespace {
 
-constexpr const char* kTokenVariable = "BEASTTAGXR_TOKEN";
 constexpr const char* kUserVariable = "BEASTTAGXR_USERNAME";
 constexpr const char* kPasswordVariable = "BEASTTAGXR_PASSWORD";
 
@@ -52,39 +47,6 @@ int list_formats(const std::string& device) {
         std::printf("\n");
     }
     return 0;
-}
-
-std::string iso_time(std::int64_t unix_seconds) {
-    const auto t = static_cast<std::time_t>(unix_seconds);
-    std::tm utc{};
-    char buf[32] = "";
-    if (gmtime_r(&t, &utc)) {
-        std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &utc);
-    }
-    return buf;
-}
-
-// Logs only non-sensitive claims, for diagnostics (spec 12.3, 12.5). The
-// service remains the only authority on whether the token is valid. Returns
-// the subject for the action audit log (spec 19.2).
-std::string log_token_claims(std::string_view token) {
-    auto claims = btxr::decode_jwt_claims(token);
-    if (!claims) {
-        btxr::log::info("auth", "token_not_decodable");
-        return {};
-    }
-    const auto now =
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
-            .count();
-    const bool expired = claims->expires_at && *claims->expires_at <= now;
-    btxr::log::write(expired ? btxr::log::Level::Warn : btxr::log::Level::Info, "auth", "token_claims",
-                     {{"subject", claims->subject.value_or("")},
-                      {"issuer", claims->issuer.value_or("")},
-                      {"audience", claims->audience.value_or("")},
-                      {"expires_at", claims->expires_at ? iso_time(*claims->expires_at) : ""},
-                      {"not_before", claims->not_before ? iso_time(*claims->not_before) : ""},
-                      {"expired", expired}});
-    return claims->subject.value_or("");
 }
 
 } // namespace
@@ -131,53 +93,33 @@ int main(int argc, char** argv) {
         return list_formats(config.camera.device);
     }
 
-    if (config.network.protocol == btxr::Protocol::S4t) {
-        // S4T: the client logs in to Keystone itself (D-107). Only the
-        // presence of the credentials is logged (spec 12.5).
-        std::string user = environment(kUserVariable);
-        std::string password = environment(kPasswordVariable);
-        const bool present = !user.empty() && !password.empty();
-        btxr::log::info("auth", "credentials_status",
-                        {{"user_variable", kUserVariable},
-                         {"password_variable", kPasswordVariable},
-                         {"user_present", !user.empty()},
-                         {"password_present", !password.empty()}});
-        if (cli->require_auth && !present) {
-            std::fprintf(stderr, "beasttagxr: %s and %s must be set when --require-auth is given\n",
-                         kUserVariable, kPasswordVariable);
-            return 2;
-        }
-        if (present && config.network.keystone.project.empty()) {
-            std::fprintf(stderr, "beasttagxr: network.keystone.project must be set to log in\n");
-            return 2;
-        }
-        std::optional<btxr::KeystoneCredentials> credentials;
-        if (present) {
-            const auto& k = config.network.keystone;
-            credentials = btxr::KeystoneCredentials{std::move(user), std::move(password), k.user_domain,
-                                                    k.project, k.project_domain};
-        }
-        btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate,
-                                                  .token = {},
-                                                  .credentials = std::move(credentials),
-                                                  .token_subject = {}});
-        return app.run();
-    }
-
-    // The token's value is never logged (spec 12.5); it goes only into the
-    // Authorization header of the HTTP client.
-    const char* token = std::getenv(kTokenVariable);
-    const bool token_present = token && *token;
-    btxr::log::info("auth", "token_status", {{"variable", kTokenVariable}, {"present", token_present}});
-    if (cli->require_auth && !token_present) {
-        std::fprintf(stderr, "beasttagxr: %s is not set and --require-auth was given\n", kTokenVariable);
+    // The client logs in to Keystone itself (D-107). Only the
+    // presence of the credentials is logged (spec 12.5).
+    std::string user = environment(kUserVariable);
+    std::string password = environment(kPasswordVariable);
+    const bool present = !user.empty() && !password.empty();
+    btxr::log::info("auth", "credentials_status",
+                    {{"user_variable", kUserVariable},
+                     {"password_variable", kPasswordVariable},
+                     {"user_present", !user.empty()},
+                     {"password_present", !password.empty()}});
+    if (cli->require_auth && !present) {
+        std::fprintf(stderr, "beasttagxr: %s and %s must be set when --require-auth is given\n",
+                     kUserVariable, kPasswordVariable);
         return 2;
     }
-    const std::string subject = token_present ? log_token_claims(token) : std::string();
-
-    btxr::Application app(std::move(config), {.start_in_calibration = cli->calibrate,
-                                              .token = token_present ? std::string(token) : std::string(),
-                                              .credentials = std::nullopt,
-                                              .token_subject = subject});
+    if (present && config.network.keystone.project.empty()) {
+        std::fprintf(stderr, "beasttagxr: network.keystone.project must be set to log in\n");
+        return 2;
+    }
+    std::optional<btxr::KeystoneCredentials> credentials;
+    if (present) {
+        const auto& k = config.network.keystone;
+        credentials = btxr::KeystoneCredentials{std::move(user), std::move(password), k.user_domain,
+                                                k.project, k.project_domain};
+    }
+    btxr::Application app(
+        std::move(config),
+        {.start_in_calibration = cli->calibrate, .credentials = std::move(credentials), .token_subject = {}});
     return app.run();
 }

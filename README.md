@@ -73,10 +73,8 @@ BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev \
   build/beasttagxr --config config/beasttagxr.mock.json --camera /dev/video0
 ```
 
-The original contract ([docs/api.md](docs/api.md)) is still available with
-`"network": {"protocol": "btxr"}` and a bearer token in `BEASTTAGXR_TOKEN`:
-`scripts/mock-service.bb --flavor btxr` and
-`config/beasttagxr.mock-btxr.json`.
+The original contract ([docs/api.md](docs/api.md)) and its bearer-token
+client were removed (D-116); the document is kept for reference.
 
 | Key | HUD | Calibration |
 |---|---|---|
@@ -114,7 +112,7 @@ It requires babashka and `rsvg-convert` (`gnome-base/librsvg`).
 
 ## Documentation
 
-- [Device service API](docs/api.md) ([OpenAPI](docs/openapi.yaml))
+- [Original device service API](docs/api.md) ([OpenAPI](docs/openapi.yaml)), historical: not implemented
 - [Architecture](docs/architecture.md)
 - [Decision log](docs/decisions.md)
 - [Configuration](docs/configuration.md)

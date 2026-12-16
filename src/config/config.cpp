@@ -402,19 +402,16 @@ void read_config(const Reader& root, Config& c) {
     }
     if (root.has("network")) {
         Reader r = root.child("network");
-        r.check_keys({"protocol", "base_url", "auth_url", "keystone", "s4t_actions", "s4t_markers",
-                      "s4t_short_id_lookup", "s4t_poll_interval_ms", "request_timeout_ms",
-                      "health_interval_ms", "maximum_response_bytes", "allow_redirects", "verify_certificate",
-                      "development_mode"});
-        std::string protocol(to_string(c.network.protocol));
-        r.read("protocol", protocol);
-        if (protocol == "s4t") {
-            c.network.protocol = Protocol::S4t;
-        } else if (protocol == "btxr") {
-            c.network.protocol = Protocol::Btxr;
-        } else {
-            throw ConfigError{"network.protocol must be \"s4t\" or \"btxr\""};
+        if (r.has("protocol")) {
+            // Removed with the btxr protocol (D-116). An error rather than an
+            // unknown-key warning, so an old btxr setup does not silently
+            // talk S4T to its server.
+            throw ConfigError{"network.protocol was removed: S4T is the only protocol "
+                              "(docs/api-s4t.md); delete the key"};
         }
+        r.check_keys({"base_url", "auth_url", "keystone", "s4t_actions", "s4t_markers", "s4t_short_id_lookup",
+                      "s4t_poll_interval_ms", "request_timeout_ms", "health_interval_ms",
+                      "maximum_response_bytes", "allow_redirects", "verify_certificate", "development_mode"});
         r.read("base_url", c.network.base_url);
         r.read("auth_url", c.network.auth_url);
         if (r.has("keystone")) {
@@ -589,10 +586,8 @@ std::expected<void, std::string> validate(const Config& c) {
     if (auto endpoint = check_transport_policy(c.network); !endpoint) {
         return fail(endpoint.error());
     }
-    if (c.network.protocol == Protocol::S4t) {
-        if (auto endpoint = check_auth_url_policy(c.network); !endpoint) {
-            return fail(endpoint.error());
-        }
+    if (auto endpoint = check_auth_url_policy(c.network); !endpoint) {
+        return fail(endpoint.error());
     }
     if (c.network.keystone.relogin_margin_s < 0 || c.network.keystone.relogin_margin_s > 3600) {
         return fail("network.keystone.relogin_margin_s must be in 0..3600");
@@ -648,8 +643,7 @@ std::string to_json(const Config& c, int indent) {
           {"camera_feed", c.hud.camera_feed},
           {"camera_feed_brightness", c.hud.camera_feed_brightness}}},
         {"network",
-         {{"protocol", to_string(c.network.protocol)},
-          {"base_url", c.network.base_url},
+         {{"base_url", c.network.base_url},
           {"auth_url", c.network.auth_url},
           {"keystone",
            {{"user_domain", c.network.keystone.user_domain},
@@ -669,16 +663,6 @@ std::string to_json(const Config& c, int indent) {
         {"logging", {{"level", c.logging.level}, {"format", c.logging.format}}},
     };
     return j.dump(indent);
-}
-
-std::string_view to_string(Protocol protocol) {
-    switch (protocol) {
-    case Protocol::S4t:
-        return "s4t";
-    case Protocol::Btxr:
-        return "btxr";
-    }
-    return "s4t";
 }
 
 std::string mapping_fragment_json(const MappingConfig& mapping) {

@@ -1,5 +1,5 @@
 {
-  "_comment": "Mock S4T data (docs/api-s4t.md, scripts/mock-service.bb --flavor s4t). keystone: users and projects for POST /v3/auth/tokens. rooms: room -> short id -> twin uuid. twins: keyed by uuid, served by GET /twin/{uuid}/status. A twin's optional \"_mock\" object sets desired_age_s (how long ago each desired value was set, default 0), converge_ms (delay after which reported takes the desired value; absent means never), delay_ms or raw. It is never sent to the client.",
+  "_comment": "Mock S4T data (docs/api-s4t.md, scripts/mock-service.bb). keystone: users and projects for POST /v3/auth/tokens. rooms: room -> short id -> twin uuid. twins: keyed by uuid, served by GET /twin/{uuid}/status. A twin's optional \"_mock\" object sets desired_age_s (how long ago each desired value was set, default 0), converge_ms (delay after which reported takes the desired value; absent means never), delay_ms or raw. It is never sent to the client.",
 
   "keystone": {
     "users": [

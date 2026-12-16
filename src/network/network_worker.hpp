@@ -28,7 +28,7 @@ class NetworkWorker {
 public:
     static constexpr std::size_t kQueueCapacity = 16;
 
-    // `auth_client` and `credentials` are for S4T logins; btxr passes neither.
+    // `auth_client` and `credentials` are for Keystone logins (D-107).
     NetworkWorker(std::unique_ptr<HttpClient> client, std::unique_ptr<HttpClient> auth_client,
                   ProtocolContext context, std::optional<KeystoneCredentials> credentials);
     // Cancels the request in progress and joins the thread.

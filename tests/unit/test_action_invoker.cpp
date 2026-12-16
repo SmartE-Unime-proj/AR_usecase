@@ -218,7 +218,7 @@ TEST_CASE("a retry after an unknown outcome resends the original body") {
     CHECK(a.result == ActivateResult::Retried);
     const ApiRequest retry = only_request(invoker);
     CHECK(retry.id != first.id);
-    CHECK(request_body(retry, Protocol::Btxr) == request_body(first, Protocol::Btxr));
+    CHECK(request_body(retry) == request_body(first));
     CHECK(invocation_of(retry).client_request_id == "uuid-1");
     CHECK(invocation_of(retry).expected_device_version == 42);
 

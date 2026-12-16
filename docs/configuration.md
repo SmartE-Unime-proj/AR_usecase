@@ -18,10 +18,9 @@ Secrets are never read from the file. Keys named `token`, `jwt`,
 `authorization`, `bearer`, `password` or `secret` are rejected. Credentials
 come only from the environment and are never logged:
 
-| Protocol | Variables | Use |
-|---|---|---|
-| `s4t` (default) | `BEASTTAGXR_USERNAME`, `BEASTTAGXR_PASSWORD` | Keystone password login; the token goes in `X-Auth-Token` ([S4T](api-s4t.md) §2, D-107) |
-| `btxr` | `BEASTTAGXR_TOKEN` | Pre-issued bearer token in the `Authorization` header |
+| Variables | Use |
+|---|---|
+| `BEASTTAGXR_USERNAME`, `BEASTTAGXR_PASSWORD` | Keystone password login; the token goes in `X-Auth-Token` ([S4T](api-s4t.md) §2, D-107) |
 
 Without them, the HUD runs unauthenticated: no requests, unavailable rings, no
 panels (spec 12.1).
@@ -64,8 +63,7 @@ complete file.
 | `hud.show_safe_area` | true | Corner brackets at the safe-area corners in the normal HUD. Calibration always draws the full outline |
 | `hud.camera_feed` | false | Starts with the greyscale demonstration camera feed shown behind the HUD (D-095). `V` toggles it at runtime. Also `--camera-feed` |
 | `hud.camera_feed_brightness` | 0.8 | Brightness of the demonstration feed, 0..1. The calibration preview always uses 0.55 |
-| `network.protocol` | `"s4t"` | `"s4t"`: Keystone and the S4T Twin API ([S4T](api-s4t.md)). `"btxr"`: the original contract ([API](api.md)). D-106 |
-| `network.base_url` | `https://example.invalid` | Twin API (s4t) or device service (btxr) base URL, `scheme://host[:port][/path]`. Also `--base-url` |
+| `network.base_url` | `https://example.invalid` | Twin API base URL, `scheme://host[:port][/path]`. Also `--base-url` |
 | `network.auth_url` | `https://example.invalid/v3` | s4t only: Keystone identity URL including `/v3`, like `OS_AUTH_URL`. Same HTTPS policy as `base_url` |
 | `network.keystone.user_domain` | `"Default"` | s4t only: domain of `BEASTTAGXR_USERNAME` |
 | `network.keystone.project` | `""` | s4t only: project to scope the token to. Required when credentials are set |
@@ -76,7 +74,7 @@ complete file.
 | `network.s4t_short_id_lookup` | `false` | s4t only: look unmapped markers up with the draft `GET /twin/by-short-id/{site_id}/{tag_id}` ([S4T](api-s4t.md) §4). When false they show "Marker not registered" without a request |
 | `network.s4t_poll_interval_ms` | 2000 | s4t only: while the selected twin has a pending desired value, fetch it again this often until it settles (D-114). 0 disables polling; otherwise 500..60000 |
 | `network.request_timeout_ms` | 3000 | Total time per request, 1..30000 |
-| `network.health_interval_ms` | 10000 | Period of the `GET /health` probe that colors the status dot, 1000..600000. btxr: no probes without a token or after a `401`. s4t: the endpoint needs no token and is always probed |
+| `network.health_interval_ms` | 10000 | Period of the `GET /health` probe that colors the status dot, 1000..600000. The endpoint needs no token and is always probed |
 | `network.maximum_response_bytes` | 65536 | Larger responses are aborted, 1..65536 |
 | `network.allow_redirects` | false | Must be false; redirects are never followed |
 | `network.verify_certificate` | true | `false` is accepted only with `development_mode` and a loopback host |
@@ -99,8 +97,10 @@ configuration error (including a base URL that breaks the HTTPS policy).
 
 `config/beasttagxr.mock.json` is a development configuration for the S4T mock,
 `scripts/mock-service.bb`; run it with `BEASTTAGXR_USERNAME=glasses
-BEASTTAGXR_PASSWORD=glasses-dev`. `config/beasttagxr.mock-btxr.json` is for
-`scripts/mock-service.bb --flavor btxr`.
+BEASTTAGXR_PASSWORD=glasses-dev`.
+
+`network.protocol` was removed with the btxr protocol (D-116); a file that
+still sets it is a startup error.
 
 ## Logging
 

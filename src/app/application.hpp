@@ -32,14 +32,11 @@ class V4l2Camera;
 
 struct ApplicationOptions {
     bool start_in_calibration = false;
-    // btxr: bearer token from the environment; empty runs unauthenticated
-    // (spec 12.1). Never logged.
-    std::string token;
-    // S4T: Keystone credentials from the environment; none runs
-    // unauthenticated. Handed to the network worker, never logged (D-107).
+    // Keystone credentials from the environment; none runs unauthenticated
+    // (spec 12.1). Handed to the network worker, never logged (D-107).
     std::optional<KeystoneCredentials> credentials;
-    // JWT `sub` claim (btxr) or Keystone user name (S4T), for the action
-    // audit log (spec 19.2).
+    // Keystone user name, for the action audit log (spec 19.2). Set by the
+    // first successful login.
     std::string token_subject;
 };
 
@@ -77,7 +74,6 @@ private:
     void handle_health_result(const ApiResult& result, TimePoint now);
     void handle_login_result(const ApiResult& result, TimePoint now);
     void handle_auth_update(const DirectoryUpdate& update, const ApiResult& result, TimePoint now);
-    bool keystone() const { return config_.network.protocol == Protocol::S4t; }
     void report_auth_rejected(const ApiResult& result, TimePoint now);
     void handle_action_result(const ApiResult& result, TimePoint now);
     void refresh_selected(TimePoint now);

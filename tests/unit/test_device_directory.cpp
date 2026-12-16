@@ -35,8 +35,15 @@ ApiResult failed(const ApiRequest& r, FailureKind kind, bool transient, std::str
     return {r.id, r.kind, r.marker, r.device_id, 0, 1.0, f};
 }
 
+// A directory whose login has already succeeded.
+DeviceDirectory logged_in(DirectoryConfig config) {
+    DeviceDirectory d{std::move(config), true};
+    d.set_auth(AuthState::Active);
+    return d;
+}
+
 struct Harness {
-    DeviceDirectory dir{DirectoryConfig{}, true};
+    DeviceDirectory dir = logged_in(DirectoryConfig{});
     TimePoint now{};
 
     std::vector<ApiRequest> want(int id, Millis dt = 10ms) {
@@ -217,14 +224,13 @@ TEST_CASE("an invalid refresh response is rejected atomically") {
     CHECK(h.dir.view(tag(1)).device->version == 1);
 }
 
-TEST_CASE("a 401 hides all device data and stops further requests") {
+TEST_CASE("a rejected session hides all device data and stops further requests") {
     Harness h;
     h.load(1, "dev-a");
     auto r = h.want(2);
     REQUIRE(r.size() == 1);
-    auto u = h.dir.apply(failed(r[0], FailureKind::Unauthenticated, false), h.now);
-    CHECK(u.auth_rejected);
-    CHECK(h.dir.auth() == AuthState::Rejected);
+    h.dir.set_auth(AuthState::Rejected); // The AuthSession decided (D-107).
+    CHECK(h.dir.apply(failed(r[0], FailureKind::Unauthenticated, false), h.now).stale);
     for (int id : {1, 2}) {
         auto v = h.dir.view(tag(id));
         CHECK(v.state == DeviceViewState::Unavailable);
@@ -255,7 +261,8 @@ TEST_CASE("results after authentication was rejected are ignored") {
     h.dir.want(tag(1), h.now);
     h.dir.want(tag(2), h.now);
     auto r = h.dir.take_requests();
-    h.dir.apply(failed(r[0], FailureKind::Unauthenticated, false), h.now);
+    h.dir.set_auth(AuthState::Rejected); // After a 401 the AuthSession gave up (D-107).
+    CHECK(h.dir.apply(failed(r[0], FailureKind::Unauthenticated, false), h.now).stale);
     CHECK(h.dir.apply(bound(r[1], "dev-b"), h.now).stale);
     CHECK(h.dir.take_requests().empty());
     CHECK(h.dir.view(tag(2)).state == DeviceViewState::Unavailable);
@@ -272,7 +279,7 @@ TEST_CASE("a full worker queue counts as a transient failure") {
 TEST_CASE("caches are bounded; least recently used idle entries are evicted") {
     DirectoryConfig config;
     config.max_entries = 2;
-    DeviceDirectory dir{config, true};
+    DeviceDirectory dir = logged_in(config);
     TimePoint now{};
     auto load = [&](int id) {
         now += 1s;
@@ -297,20 +304,10 @@ TEST_CASE("caches are bounded; least recently used idle entries are evicted") {
     CHECK(dir.view(tag(2)).state == DeviceViewState::Loading); // Forgotten; would be requested again.
 }
 
-// ---- Re-authentication (S4T, D-107) ------------------------------------------
+// ---- Re-authentication (D-107) -----------------------------------------------
 
-namespace {
-
-DirectoryConfig relogin_config() {
-    DirectoryConfig c;
-    c.reauthenticate = true;
-    return c;
-}
-
-} // namespace
-
-TEST_CASE("with re-authentication the directory waits for a login") {
-    DeviceDirectory dir{relogin_config(), true};
+TEST_CASE("the directory waits for a login") {
+    DeviceDirectory dir{DirectoryConfig{}, true};
     CHECK(dir.auth() == AuthState::Authenticating);
     dir.want(tag(1), TimePoint{});
     CHECK(dir.take_requests().empty());
@@ -321,13 +318,13 @@ TEST_CASE("with re-authentication the directory waits for a login") {
     dir.want(tag(1), TimePoint{1s});
     CHECK(dir.take_requests().size() == 1);
 
-    DeviceDirectory none{relogin_config(), false};
+    DeviceDirectory none{DirectoryConfig{}, false};
     CHECK(none.auth() == AuthState::Missing);
 }
 
-TEST_CASE("with re-authentication a 401 keeps data and requests again after the login") {
+TEST_CASE("a 401 keeps data and requests again after the login") {
     Harness h;
-    h.dir = DeviceDirectory{relogin_config(), true};
+    h.dir = DeviceDirectory{DirectoryConfig{}, true};
     h.dir.set_auth(AuthState::Active);
     h.load(1, "dev-a");
 
@@ -339,7 +336,6 @@ TEST_CASE("with re-authentication a 401 keeps data and requests again after the 
     REQUIRE(refresh.size() == 1);
     auto u = h.dir.apply(failed(r[0], FailureKind::Unauthenticated, false), h.now);
     CHECK(u.auth_lost);
-    CHECK_FALSE(u.auth_rejected);
     CHECK(h.dir.auth() == AuthState::Authenticating);
     // A result that was already in flight still applies.
     CHECK_FALSE(h.dir.apply(failed(refresh[0], FailureKind::Unauthenticated, false), h.now).stale);
@@ -359,7 +355,7 @@ TEST_CASE("with re-authentication a 401 keeps data and requests again after the 
 
 TEST_CASE("with re-authentication a 401 for an uncached device fetches it again") {
     Harness h;
-    h.dir = DeviceDirectory{relogin_config(), true};
+    h.dir = DeviceDirectory{DirectoryConfig{}, true};
     h.dir.set_auth(AuthState::Active);
     auto r = h.want(1);
     h.dir.apply(bound(r[0], "dev-a"), h.now);
@@ -375,7 +371,7 @@ TEST_CASE("with re-authentication a 401 for an uncached device fetches it again"
 
 TEST_CASE("a rejected login hides all data") {
     Harness h;
-    h.dir = DeviceDirectory{relogin_config(), true};
+    h.dir = DeviceDirectory{DirectoryConfig{}, true};
     h.dir.set_auth(AuthState::Active);
     h.load(1, "dev-a");
     h.dir.set_auth(AuthState::Rejected);
@@ -405,7 +401,7 @@ ApiResult converging(const ApiRequest& r, bool pending) {
 
 TEST_CASE("a configured marker is bound without a lookup") {
     Harness h;
-    h.dir = DeviceDirectory{s4t_config(), true};
+    h.dir = logged_in(s4t_config());
     auto r = h.want(1);
     REQUIRE(r.size() == 1);
     CHECK(r[0].kind == ApiRequestKind::FetchDevice);
@@ -426,7 +422,7 @@ TEST_CASE("a configured marker is bound without a lookup") {
 
 TEST_CASE("an unmapped marker without the lookup is not registered") {
     Harness h;
-    h.dir = DeviceDirectory{s4t_config(false), true};
+    h.dir = logged_in(s4t_config(false));
     CHECK(h.want(2).empty());
     auto v = h.dir.view(tag(2));
     CHECK(v.state == DeviceViewState::Unavailable);
@@ -439,7 +435,7 @@ TEST_CASE("an unmapped marker without the lookup is not registered") {
 
 TEST_CASE("an unmapped marker with the lookup is resolved") {
     Harness h;
-    h.dir = DeviceDirectory{s4t_config(true), true};
+    h.dir = logged_in(s4t_config(true));
     auto r = h.want(2);
     REQUIRE(r.size() == 1);
     CHECK(r[0].kind == ApiRequestKind::ResolveMarker);
@@ -451,7 +447,7 @@ TEST_CASE("an unmapped marker with the lookup is resolved") {
 
 TEST_CASE("a converging twin is polled while selected") {
     Harness h;
-    h.dir = DeviceDirectory{s4t_config(), true};
+    h.dir = logged_in(s4t_config());
     auto r = h.want(1);
     REQUIRE(r.size() == 1);
     h.dir.apply(converging(r[0], true), h.now);
@@ -476,7 +472,7 @@ TEST_CASE("a converging twin is polled while selected") {
 
 TEST_CASE("polling stops on failures, while logging in, and when disabled") {
     Harness h;
-    h.dir = DeviceDirectory{s4t_config(), true};
+    h.dir = logged_in(s4t_config());
     auto r = h.want(1);
     h.dir.apply(converging(r[0], true), h.now);
     h.now += 2s;
@@ -493,7 +489,7 @@ TEST_CASE("polling stops on failures, while logging in, and when disabled") {
     CHECK_FALSE(h.dir.poll(tag(2), h.now + 1h));
     CHECK_FALSE(h.dir.poll(tag(9), h.now + 1h));
 
-    DeviceDirectory relogin{s4t_config(), true};
+    DeviceDirectory relogin = logged_in(s4t_config());
     relogin.want(tag(1), h.now);
     auto lr = relogin.take_requests();
     REQUIRE(lr.size() == 1);
@@ -502,7 +498,7 @@ TEST_CASE("polling stops on failures, while logging in, and when disabled") {
     CHECK_FALSE(relogin.poll(tag(1), h.now + 1h));
 
     Harness off;
-    off.dir = DeviceDirectory{s4t_config(false, 0ms), true};
+    off.dir = logged_in(s4t_config(false, 0ms));
     auto o = off.want(1);
     off.dir.apply(converging(o[0], true), off.now);
     CHECK_FALSE(off.dir.poll(tag(1), off.now + 1h));

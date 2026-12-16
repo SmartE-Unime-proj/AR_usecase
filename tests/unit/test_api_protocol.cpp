@@ -32,32 +32,6 @@ ApiFailure failure_of(const ApiResult& r) {
 
 } // namespace
 
-TEST_CASE("request paths by kind") {
-    CHECK(request_path(resolve_request(), Protocol::Btxr) == "/sites/building-a/markers/tag36h11/125");
-    CHECK(request_path(fetch_request(), Protocol::Btxr) == "/devices/device-91");
-}
-
-TEST_CASE("a 200 binding response becomes a MarkerBinding result") {
-    auto r = interpret_response(resolve_request(),
-                                http(200, R"({"schema_version":1,"site_id":"building-a","family":"tag36h11",
-                                              "tag_id":125,"device_id":"device-91","binding_version":3})"));
-    CHECK(r.request_id == 7);
-    CHECK(r.kind == ApiRequestKind::ResolveMarker);
-    CHECK(r.marker == marker());
-    CHECK(r.http_status == 200);
-    REQUIRE(std::holds_alternative<MarkerBinding>(r.outcome));
-    CHECK(std::get<MarkerBinding>(r.outcome).device_id == "device-91");
-    CHECK(r.device_id == "device-91");
-}
-
-TEST_CASE("a 200 device response becomes a Device result") {
-    auto r = interpret_response(fetch_request(),
-                                http(200, R"({"schema_version":1,"device_id":"device-91","version":4,
-                                              "status":{"code":"ok","severity":"warning","label":"Hot"}})"));
-    REQUIRE(std::holds_alternative<Device>(r.outcome));
-    CHECK(std::get<Device>(r.outcome).status.severity == Severity::Warning);
-}
-
 TEST_CASE("an invalid 200 body is an invalid response, not transient") {
     const auto& f = failure_of(interpret_response(fetch_request(), http(200, R"({"schema_version":1})")));
     CHECK(f.kind == FailureKind::InvalidResponse);
@@ -79,19 +53,6 @@ TEST_CASE("HTTP status classification") {
     CHECK(kind(429) == FailureKind::Service);
     CHECK(kind(503) == FailureKind::Service);
     CHECK(kind(204) == FailureKind::InvalidResponse); // Only 200 carries a body we accept.
-}
-
-TEST_CASE("server error messages are shown and correlated") {
-    const auto& f = failure_of(interpret_response(
-        resolve_request(),
-        http(404, R"({"error":{"code":"marker_not_found","message":"Tag 125 is not registered",
-                                                  "retryable":false,"correlation_id":"srv-1"}})")));
-    CHECK(f.kind == FailureKind::NotFound);
-    CHECK(f.http_status == 404);
-    CHECK(f.message == "Tag 125 is not registered");
-    CHECK(f.error_code == "marker_not_found");
-    CHECK(f.correlation_id == "srv-1");
-    CHECK_FALSE(f.transient);
 }
 
 TEST_CASE("generic messages without an error body") {
@@ -116,8 +77,6 @@ TEST_CASE("transient failures") {
     CHECK_FALSE(transient(400));
     CHECK_FALSE(transient(404));
     CHECK_FALSE(transient(401));
-    CHECK(transient(409, R"({"error":{"code":"busy","message":"Busy","retryable":true}})"));
-    CHECK_FALSE(transient(503, R"({"error":{"code":"down","message":"Down","retryable":false}})"));
 }
 
 TEST_CASE("transport errors") {
@@ -147,13 +106,13 @@ TEST_CASE("local failures") {
 
 TEST_CASE("a 200 health response becomes a ServiceHealth result") {
     const ApiRequest probe{9, ApiRequestKind::Health, {}, ""};
-    CHECK(request_path(probe, Protocol::Btxr) == "/health");
-    auto r = interpret_response(probe, http(200, R"({"schema_version":1,"status":"ok"})"));
+    CHECK(request_path(probe) == "/health");
+    auto r = interpret_response(probe, http(200, R"({"ok":true})"));
     CHECK(r.kind == ApiRequestKind::Health);
     REQUIRE(std::holds_alternative<ServiceHealth>(r.outcome));
     CHECK(std::get<ServiceHealth>(r.outcome).status == "ok");
 
-    CHECK(failure_of(interpret_response(probe, http(200, R"({"schema_version":1})"))).kind ==
+    CHECK(failure_of(interpret_response(probe, http(200, R"({"ok":false})"))).kind ==
           FailureKind::InvalidResponse);
     CHECK(failure_of(interpret_response(probe, http(404, ""))).message == "Health endpoint not found");
     CHECK(failure_of(interpret_response(probe, http(401, ""))).kind == FailureKind::Unauthenticated);
@@ -161,64 +120,10 @@ TEST_CASE("a 200 health response becomes a ServiceHealth result") {
 
 namespace {
 
-ApiRequest action_request() {
-    ApiRequest r{11, ApiRequestKind::InvokeAction, marker(), "device-91"};
-    r.invocation = ActionInvocation{"act-7f31",   "test.start",
-                                    "Start test", "device-91",
-                                    42,           "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
-                                    marker(),     {}};
-    return r;
-}
-
-} // namespace
-
-TEST_CASE("action requests are POSTs with a JSON body") {
-    const ApiRequest r = action_request();
-    CHECK(request_path(r, Protocol::Btxr) == "/action-invocations");
-    CHECK(request_method(r) == HttpMethod::Post);
-    CHECK(request_body(r, Protocol::Btxr)
-              .find(R"("client_request_id":"018fa7d4-8fd4-7b50-a386-71df1ee5513d")") != std::string::npos);
-    CHECK(request_method(fetch_request()) == HttpMethod::Get);
-    CHECK(request_body(fetch_request(), Protocol::Btxr).empty());
-    CHECK(to_string(ApiRequestKind::InvokeAction) == "invoke_action");
-}
-
-TEST_CASE("a 200 action response becomes an ActionResult") {
-    auto r = interpret_response(action_request(),
-                                http(200, R"({"client_request_id":"018fa7d4-8fd4-7b50-a386-71df1ee5513d",
-                                              "device_id":"device-91","action_id":"test.start",
-                                              "result":"completed","device_version":43,
-                                              "state":{"status_code":"idle","status_label":"Idle"}})"));
-    CHECK(r.kind == ApiRequestKind::InvokeAction);
-    CHECK(r.device_id == "device-91");
-    CHECK(r.marker == marker());
-    REQUIRE(std::holds_alternative<ActionResult>(r.outcome));
-    CHECK(std::get<ActionResult>(r.outcome).status_label == "Idle");
-
-    CHECK(failure_of(interpret_response(action_request(), http(200, "{}"))).kind ==
-          FailureKind::InvalidResponse);
-}
-
-TEST_CASE("action rejections carry the server's code and message") {
-    const auto& f = failure_of(
-        interpret_response(action_request(), http(409, R"({"error":{"code":"device_version_mismatch",
-                                                 "message":"Device state has changed"}})")));
-    CHECK(f.kind == FailureKind::Service);
-    CHECK(f.error_code == "device_version_mismatch");
-    CHECK(f.message == "Device state has changed");
-    CHECK(failure_of(interpret_response(action_request(), http(404, ""))).message ==
-          "Action endpoint not found");
-}
-
-// ---- S4T (docs/api-s4t.md) ---------------------------------------------------
-
-namespace {
-
 const char* kTwin = "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13";
 
 ProtocolContext s4t() {
     ProtocolContext c;
-    c.protocol = Protocol::S4t;
     c.s4t_actions["cnc_mill"] = {
         {"coolant.off", "Coolant off", ActionKind::Command, {{"coolant_on", false}}}};
     return c;
@@ -251,23 +156,23 @@ ApiRequest s4t_clear_request() {
 } // namespace
 
 TEST_CASE("S4T request paths, methods and bodies") {
-    CHECK(request_path(resolve_request(), Protocol::S4t) == "/twin/by-short-id/building-a/125");
+    CHECK(request_path(resolve_request()) == "/twin/by-short-id/building-a/125");
     const ApiRequest fetch{8, ApiRequestKind::FetchDevice, marker(), kTwin};
-    CHECK(request_path(fetch, Protocol::S4t) == std::string("/twin/") + kTwin + "/status");
-    CHECK(request_path({9, ApiRequestKind::Health, {}, ""}, Protocol::S4t) == "/health");
+    CHECK(request_path(fetch) == std::string("/twin/") + kTwin + "/status");
+    CHECK(request_path({9, ApiRequestKind::Health, {}, ""}) == "/health");
     const ApiRequest action = s4t_action_request();
-    CHECK(request_path(action, Protocol::S4t) == std::string("/twin/") + kTwin + "/desired");
-    CHECK(request_body(action, Protocol::S4t) == R"({"properties":{"coolant_on":false}})");
+    CHECK(request_path(action) == std::string("/twin/") + kTwin + "/desired");
+    CHECK(request_body(action) == R"({"properties":{"coolant_on":false}})");
     CHECK(request_method(action) == HttpMethod::Post);
     const ApiRequest clear = s4t_clear_request();
-    CHECK(request_path(clear, Protocol::S4t) == std::string("/twin/") + kTwin + "/desired/coolant_on");
+    CHECK(request_path(clear) == std::string("/twin/") + kTwin + "/desired/coolant_on");
     CHECK(request_method(clear) == HttpMethod::Delete);
-    CHECK(request_body(clear, Protocol::S4t).empty());
+    CHECK(request_body(clear).empty());
     const ApiRequest login{10, ApiRequestKind::Login, {}, ""};
-    CHECK(request_path(login, Protocol::S4t) == "/auth/tokens");
+    CHECK(request_path(login) == "/auth/tokens");
     CHECK(request_method(login) == HttpMethod::Post);
     // The worker builds the login body; requests never carry the password.
-    CHECK(request_body(login, Protocol::S4t).empty());
+    CHECK(request_body(login).empty());
     CHECK(to_string(ApiRequestKind::Login) == "login");
 }
 
@@ -320,7 +225,6 @@ TEST_CASE("S4T errors use the plain message") {
     auto f = failure_of(interpret_response(fetch, http(404, R"({"error": "board has no twin"})"), s4t()));
     CHECK(f.kind == FailureKind::NotFound);
     CHECK(f.message == "board has no twin");
-    CHECK(f.error_code.empty());
     f = failure_of(interpret_response(fetch, http(502, R"({"error": "twin store unreachable"})"), s4t()));
     CHECK(f.transient);
     CHECK(f.message == "twin store unreachable");

@@ -61,7 +61,7 @@ Every decision it delegates goes to the core.
 | `src/capture/` | `GrayFrame`, `V4l2Camera` | Linux V4L2 headers, kept inside `v4l2_camera.cpp` |
 | `src/model/device.hpp`, `action.hpp` | `MarkerBinding`, `Device`, `DeviceField`, `DeviceAction`: validated service data. `ActionInvocation`, `ActionResult`: action request and response | std only |
 | `src/actions/` | `ActionMenu` (highlighted action), `ActionInvoker` (invocation lifecycle, retry, results), `format_uuid_v7`: core | std only |
-| `src/network/` | `api_schema` (btxr JSON validation, limits), `s4t_schema` (Keystone and Twin API requests and validation, twin → `Device`), `api_protocol` (protocol-aware paths and bodies, HTTP outcome → `ApiResult`), `endpoint` (base and Keystone URLs, HTTPS policy), `jwt` (diagnostic claims), `AuthSession` (S4T login schedule, auth state), `DeviceDirectory` (caches, request policy, configured S4T marker bindings, polling of converging twins), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `api_schema.cpp`, `s4t_schema.cpp` and `jwt.cpp`; cpr and libcurl inside `http_client.cpp` |
+| `src/network/` | `api_schema` (limits, text helpers), `s4t_schema` (Keystone and Twin API requests and validation, twin → `Device`), `api_protocol` (paths and bodies, HTTP outcome → `ApiResult`), `endpoint` (base and Keystone URLs, HTTPS policy), `AuthSession` (Keystone login schedule, auth state), `DeviceDirectory` (caches, request policy, configured S4T marker bindings, polling of converging twins), `HealthMonitor` (health probe schedule, service state): core. `HttpClient`, `NetworkWorker`: shell | nlohmann/json inside `s4t_schema.cpp`; cpr and libcurl inside `http_client.cpp` |
 | `src/app/` | `cli` (argument parsing) and `scene_builder`: core. `Application`, `main`: shell | everything |
 | `tests/unit/` | doctest suites, one per core module | `btxr_core`, doctest |
 | `scripts/` | `make-tag-sheet.bb` (printable tag PDF), `mock-service.bb` (mock device service) | babashka, rsvg-convert |
@@ -281,8 +281,9 @@ per line to stderr, with its own escaping. Field values are typed
 (`bool`/integer/`double`/string/`null`). Components in use: `app`, `auth`,
 `action`, `capture`, `calibration`, `config`, `detection`, `hud`, `input`, `network`,
 `selection`. Raw tokens must never be passed to the logger. The `auth`
-component logs whether `BEASTTAGXR_TOKEN` is present, its non-sensitive claims,
-and authentication rejection. All logging happens on the main thread.
+component logs whether `BEASTTAGXR_USERNAME` and `BEASTTAGXR_PASSWORD` are
+present, each login's user, project, roles and expiry, and authentication
+rejection. All logging happens on the main thread.
 
 ## 9. Testing strategy
 

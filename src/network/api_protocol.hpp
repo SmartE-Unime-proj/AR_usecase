@@ -1,6 +1,7 @@
 #pragma once
 
-// Device-service requests and their typed results (spec 11, 15.3-15.4).
+// Twin API and Keystone requests and their typed results (spec 11, 15.3-15.4,
+// docs/api-s4t.md).
 // The network worker turns an ApiRequest into HTTP and the HTTP outcome back
 // into an immutable ApiResult; both translations are pure and live here.
 
@@ -56,17 +57,16 @@ struct ApiRequest {
     std::optional<ActionInvocation> invocation = std::nullopt; // InvokeAction only.
 };
 
-// What the worker needs to speak one protocol (D-106).
+// What the worker needs to interpret Twin API answers.
 struct ProtocolContext {
-    Protocol protocol = Protocol::Btxr;
     std::map<std::string, std::vector<S4tActionPreset>> s4t_actions; // Twin profile -> presets.
 };
 
 // Path relative to network.base_url, or to network.auth_url for Login.
-std::string request_path(const ApiRequest& request, Protocol protocol);
+std::string request_path(const ApiRequest& request);
 HttpMethod request_method(const ApiRequest& request);
 // JSON for a POST, empty for a GET, a DELETE and for Login.
-std::string request_body(const ApiRequest& request, Protocol protocol);
+std::string request_body(const ApiRequest& request);
 
 enum class FailureKind {
     Unauthenticated, // 401: the token is no longer accepted (global).
@@ -84,11 +84,9 @@ enum class FailureKind {
 struct ApiFailure {
     FailureKind kind = FailureKind::Service;
     long http_status = 0;
-    bool transient = false;     // Eligible for automatic retry (docs/api.md 7.1).
-    std::string message;        // Short text for the HUD.
-    std::string detail;         // Diagnostic text for the log.
-    std::string error_code;     // From the error body, if any.
-    std::string correlation_id; // From the error body, if any.
+    bool transient = false; // Eligible for automatic retry (docs/api-s4t.md 3).
+    std::string message;    // Short text for the HUD.
+    std::string detail;     // Diagnostic text for the log.
 };
 
 struct ApiResult {
