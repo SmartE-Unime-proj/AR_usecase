@@ -26,6 +26,7 @@ enum class Key {
     C,
     Q,
     V,
+    Delete,
 };
 
 struct KeyPress {

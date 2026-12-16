@@ -5,7 +5,6 @@
 // The network worker turns an ApiRequest into HTTP and the HTTP outcome back
 // into an immutable ApiResult; both translations are pure and live here.
 
-#include "config/config.hpp"
 #include "model/action.hpp"
 #include "model/auth.hpp"
 #include "model/device.hpp"
@@ -13,7 +12,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -55,11 +53,6 @@ struct ApiRequest {
     // Health and Login carry neither. The login body holds the password, so
     // only the network worker builds it.
     std::optional<ActionInvocation> invocation = std::nullopt; // InvokeAction only.
-};
-
-// What the worker needs to interpret Twin API answers.
-struct ProtocolContext {
-    std::map<std::string, std::vector<S4tActionPreset>> s4t_actions; // Twin profile -> presets.
 };
 
 // Path relative to network.base_url, or to network.auth_url for Login.
@@ -106,8 +99,7 @@ std::string_view to_string(FailureKind kind);
 
 // Classifies an HTTP outcome and validates a successful body. A login
 // succeeds only with a 201 that carried a subject token.
-ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome,
-                             const ProtocolContext& context = {});
+ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome);
 
 // A failure that did not reach the network (for example a full queue).
 ApiResult local_failure(const ApiRequest& request, FailureKind kind, std::string message);

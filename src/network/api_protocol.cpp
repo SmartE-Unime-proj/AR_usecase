@@ -121,8 +121,7 @@ void store(ApiResult& r, std::expected<T, std::string> parsed, Invalid& invalid)
 
 // Successful S4T and Keystone answers (docs/api-s4t.md).
 template <typename Invalid>
-void interpret_s4t(ApiResult& r, const ApiRequest& request, const HttpResponse& response,
-                   const ProtocolContext& context, Invalid& invalid) {
+void interpret_s4t(ApiResult& r, const ApiRequest& request, const HttpResponse& response, Invalid& invalid) {
     switch (request.kind) {
     case ApiRequestKind::Login:
         if (!response.subject_token || response.subject_token->empty()) {
@@ -140,7 +139,7 @@ void interpret_s4t(ApiResult& r, const ApiRequest& request, const HttpResponse& 
         return;
     }
     case ApiRequestKind::FetchDevice:
-        store(r, parse_twin_status(response.body, request.device_id, context.s4t_actions), invalid);
+        store(r, parse_twin_status(response.body, request.device_id), invalid);
         return;
     case ApiRequestKind::Health:
         store(r, parse_s4t_health(response.body), invalid);
@@ -150,7 +149,7 @@ void interpret_s4t(ApiResult& r, const ApiRequest& request, const HttpResponse& 
             r.outcome = invalid("action request without an invocation");
             return;
         }
-        if (request.invocation->clear_property) {
+        if (request.invocation->withdraw()) {
             store(r, parse_clear_result(response.body, *request.invocation), invalid);
         } else {
             store(r, parse_desired_result(response.body, *request.invocation), invalid);
@@ -159,23 +158,23 @@ void interpret_s4t(ApiResult& r, const ApiRequest& request, const HttpResponse& 
     }
 }
 
-// The invocation of an S4T clear preset, or null for any other request.
-const ActionInvocation* clear_invocation(const ApiRequest& request) {
+// The invocation of a withdraw, or null for any other request.
+const ActionInvocation* withdraw_invocation(const ApiRequest& request) {
     if (request.kind != ApiRequestKind::InvokeAction || !request.invocation ||
-        !request.invocation->clear_property) {
+        !request.invocation->withdraw()) {
         return nullptr;
     }
     return &*request.invocation;
 }
 
-// A clear that finds nothing desired leaves the twin as wanted (D-111).
+// A withdraw that finds nothing desired leaves the twin as wanted (D-111).
 ActionResult nothing_to_withdraw(const ActionInvocation& invocation) {
     ActionResult a;
     a.client_request_id = invocation.client_request_id;
     a.device_id = invocation.device_id;
-    a.action_id = invocation.action_id;
+    a.property = invocation.property;
     a.result = ActionResultKind::Completed;
-    a.device_version = invocation.expected_device_version;
+    a.device_version = invocation.device_version;
     a.status_code = "nothing_desired";
     a.status_label = "Nothing to withdraw";
     return a;
@@ -194,8 +193,8 @@ std::string request_path(const ApiRequest& request) {
     case ApiRequestKind::Health:
         return s4t_health_path();
     case ApiRequestKind::InvokeAction:
-        if (const ActionInvocation* clear = clear_invocation(request)) {
-            return s4t_desired_property_path(request.device_id, clear->clear_property.value_or(""));
+        if (const ActionInvocation* withdraw = withdraw_invocation(request)) {
+            return s4t_desired_property_path(request.device_id, withdraw->property);
         }
         return s4t_desired_path(request.device_id);
     }
@@ -203,7 +202,7 @@ std::string request_path(const ApiRequest& request) {
 }
 
 HttpMethod request_method(const ApiRequest& request) {
-    if (clear_invocation(request)) {
+    if (withdraw_invocation(request)) {
         return HttpMethod::Delete;
     }
     return request.kind == ApiRequestKind::InvokeAction || request.kind == ApiRequestKind::Login
@@ -212,10 +211,11 @@ HttpMethod request_method(const ApiRequest& request) {
 }
 
 std::string request_body(const ApiRequest& request) {
-    if (request.kind != ApiRequestKind::InvokeAction || !request.invocation || clear_invocation(request)) {
+    if (request.kind != ApiRequestKind::InvokeAction || !request.invocation || !request.invocation->value) {
         return {};
     }
-    return request.invocation->payload;
+    // One property per write (spec 10.3); a withdraw has no body.
+    return serialize_desired({{request.invocation->property, *request.invocation->value}});
 }
 
 std::string_view to_string(ApiRequestKind kind) {
@@ -260,8 +260,7 @@ std::string_view to_string(FailureKind kind) {
     return "unknown";
 }
 
-ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome,
-                             const ProtocolContext& context) {
+ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outcome) {
     ApiResult r = base_result(request);
     if (!outcome) {
         r.outcome = transport_failure(outcome.error());
@@ -269,8 +268,8 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
     }
     r.http_status = outcome->status;
     const long success = request.kind == ApiRequestKind::Login ? 201 : 200;
-    if (const ActionInvocation* clear = clear_invocation(request); clear && outcome->status == 404) {
-        r.outcome = nothing_to_withdraw(*clear);
+    if (const ActionInvocation* withdraw = withdraw_invocation(request); withdraw && outcome->status == 404) {
+        r.outcome = nothing_to_withdraw(*withdraw);
         return r;
     }
     if (outcome->status != success) {
@@ -286,7 +285,7 @@ ApiResult interpret_response(const ApiRequest& request, const HttpOutcome& outco
         f.detail = std::move(detail);
         return f;
     };
-    interpret_s4t(r, request, *outcome, context, invalid);
+    interpret_s4t(r, request, *outcome, invalid);
     return r;
 }
 

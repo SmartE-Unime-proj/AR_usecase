@@ -11,12 +11,12 @@ V4L2 camera, detects AprilTags (`tag36h11`), confirms and tracks them, and
 draws status-colored rings at their approximate direction on a borderless
 fullscreen SDL3/OpenGL window. The tag closest to the frame center is
 selected, and after a one-second dwell a top-center panel opens. Later
-phases add authenticated REST device data (phase 2) and typed parameterless
-mock actions (phase 3). Input is keyboard only: the glasses' buttons report
+phases add authenticated REST device data (phase 2), mock actions (phase 3)
+and controls built from the twin's allowlist (phase 5). Input is keyboard only: the glasses' buttons report
 nothing to the host (D-096). This is a 2D HUD, **not** spatial AR. It is a demo-grade prototype, not safety-critical.
 
-**Current status: phase 3 complete** (see `CHANGELOG.md`). All planned
-phases are implemented.
+**Current status: phase 5 (S4T controls)** (see `CHANGELOG.md`). Phase 4
+was dropped (D-096).
 
 ## Key documents
 

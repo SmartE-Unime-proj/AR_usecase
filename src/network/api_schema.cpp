@@ -1,6 +1,5 @@
 #include "network/api_schema.hpp"
 
-#include <algorithm>
 #include <cstdio>
 
 namespace btxr {
@@ -84,15 +83,6 @@ std::string format_number(double v) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%.6g", v);
     return buf;
-}
-
-bool is_valid_code(std::string_view code) {
-    if (code.empty() || code.size() > 64 || code[0] < 'a' || code[0] > 'z') {
-        return false;
-    }
-    return std::ranges::all_of(code, [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
-    });
 }
 
 } // namespace btxr

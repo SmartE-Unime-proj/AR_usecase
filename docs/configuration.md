@@ -64,15 +64,14 @@ complete file.
 | `hud.camera_feed` | false | Starts with the greyscale demonstration camera feed shown behind the HUD (D-095). `V` toggles it at runtime. Also `--camera-feed` |
 | `hud.camera_feed_brightness` | 0.8 | Brightness of the demonstration feed, 0..1. The calibration preview always uses 0.55 |
 | `network.base_url` | `https://example.invalid` | Twin API base URL, `scheme://host[:port][/path]`. Also `--base-url` |
-| `network.auth_url` | `https://example.invalid/v3` | s4t only: Keystone identity URL including `/v3`, like `OS_AUTH_URL`. Same HTTPS policy as `base_url` |
-| `network.keystone.user_domain` | `"Default"` | s4t only: domain of `BEASTTAGXR_USERNAME` |
-| `network.keystone.project` | `""` | s4t only: project to scope the token to. Required when credentials are set |
-| `network.keystone.project_domain` | `"Default"` | s4t only |
-| `network.keystone.relogin_margin_s` | 60 | s4t only: renew the token this long before it expires (at most half its lifetime), 0..3600 |
-| `network.s4t_actions` | `{}` | s4t only: twin profile → up to four action presets `{"action_id", "label", "kind", "set": {property: value}}` (D-109) or `{"action_id", "label", "kind", "clear": "property"}` (D-111). `kind` is `command` (default) or `acknowledge`; values are booleans, numbers or strings; property names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. A preset has exactly one of `set` and `clear` |
-| `network.s4t_markers` | `{}` | s4t only: `site_id` → tag ID → lowercase board UUID, for example `{"building-a": {"0": "3f8a1c52-…"}}`. Mapped markers are bound without a request (D-113). Tag IDs are decimal strings in 0..999999 |
-| `network.s4t_short_id_lookup` | `false` | s4t only: look unmapped markers up with the draft `GET /twin/by-short-id/{site_id}/{tag_id}` ([S4T](api-s4t.md) §4). When false they show "Marker not registered" without a request |
-| `network.s4t_poll_interval_ms` | 2000 | s4t only: while the selected twin has a pending desired value, fetch it again this often until it settles (D-114). 0 disables polling; otherwise 500..60000 |
+| `network.auth_url` | `https://example.invalid/v3` | Keystone identity URL including `/v3`, like `OS_AUTH_URL`. Same HTTPS policy as `base_url` |
+| `network.keystone.user_domain` | `"Default"` | Domain of `BEASTTAGXR_USERNAME` |
+| `network.keystone.project` | `""` | Project to scope the token to. Required when credentials are set |
+| `network.keystone.project_domain` | `"Default"` | |
+| `network.keystone.relogin_margin_s` | 60 | Renew the token this long before it expires (at most half its lifetime), 0..3600 |
+| `network.s4t_markers` | `{}` | `site_id` → tag ID → lowercase board UUID, for example `{"building-a": {"0": "3f8a1c52-…"}}`. Mapped markers are bound without a request (D-113). Tag IDs are decimal strings in 0..999999 |
+| `network.s4t_short_id_lookup` | `false` | Look unmapped markers up with the draft `GET /twin/by-short-id/{site_id}/{tag_id}` ([S4T](api-s4t.md) §4). When false they show "Marker not registered" without a request |
+| `network.s4t_poll_interval_ms` | 2000 | While the selected twin has a pending desired value, fetch it again this often until it settles (D-114). 0 disables polling; otherwise 500..60000 |
 | `network.request_timeout_ms` | 3000 | Total time per request, 1..30000 |
 | `network.health_interval_ms` | 10000 | Period of the `GET /health` probe that colors the status dot, 1000..600000. The endpoint needs no token and is always probed |
 | `network.maximum_response_bytes` | 65536 | Larger responses are aborted, 1..65536 |
@@ -99,8 +98,10 @@ configuration error (including a base URL that breaks the HTTPS policy).
 `scripts/mock-service.bb`; run it with `BEASTTAGXR_USERNAME=glasses
 BEASTTAGXR_PASSWORD=glasses-dev`.
 
-`network.protocol` was removed with the btxr protocol (D-116); a file that
-still sets it is a startup error.
+`network.protocol` (btxr, D-116) and `network.s4t_actions` (presets, D-117)
+were removed; a file that still sets either is a startup error. Twins now
+offer their `allowed` properties as controls; nothing about them is
+configured.
 
 ## Logging
 

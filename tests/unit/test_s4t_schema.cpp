@@ -1,5 +1,7 @@
 #include "network/s4t_schema.hpp"
 
+#include "network/api_schema.hpp"
+
 #include <doctest/doctest.h>
 
 #include <string>
@@ -23,27 +25,19 @@ const char* kStatus = R"({
   "can_write": true, "confirm_timeout": 60
 })";
 
-S4tActionProfiles cnc_presets() {
-    S4tActionProfiles p;
-    p["cnc_mill"] = {
-        {"coolant.off", "Coolant off", ActionKind::Command, {{"coolant_on", false}}},
-        {"spindle.max",
-         "Spindle 3000 rpm",
-         ActionKind::Command,
-         {{"spindle_speed_setpoint_rpm", std::int64_t{3000}}}},
-        {"spindle.over",
-         "Spindle 5000 rpm",
-         ActionKind::Command,
-         {{"spindle_speed_setpoint_rpm", std::int64_t{5000}}}},
-        {"mode.manual", "Manual mode", ActionKind::Command, {{"mode", std::string("manual")}}},
-    };
-    return p;
-}
-
 const DeviceField* field(const Device& d, const std::string& id) {
     for (const auto& f : d.fields) {
         if (f.id == id) {
             return &f;
+        }
+    }
+    return nullptr;
+}
+
+const DeviceControl* control(const Device& d, const std::string& property) {
+    for (const auto& c : d.controls) {
+        if (c.property == property) {
+            return &c;
         }
     }
     return nullptr;
@@ -125,7 +119,7 @@ TEST_CASE("short-ID lookup") {
 }
 
 TEST_CASE("twin status maps onto a device") {
-    auto d = parse_twin_status(kStatus, kUuid, cnc_presets());
+    auto d = parse_twin_status(kStatus, kUuid);
     REQUIRE(d.has_value());
     CHECK(d->device_id == kUuid);
     CHECK(d->version == 412);
@@ -134,38 +128,137 @@ TEST_CASE("twin status maps onto a device") {
     CHECK(d->status.severity == Severity::Info);
     CHECK(d->status.label == "Pending");
     CHECK(d->converging);
+    CHECK(d->can_write);
 
-    // Reported values in server order, then desired-only ones.
-    REQUIRE(d->fields.size() == 4);
+    // Sensors: reported values that are not controls, in server order (D-119).
+    REQUIRE(d->fields.size() == 2);
     CHECK(d->fields[0].id == "run");
     CHECK(d->fields[0].label == "Run");
     CHECK(d->fields[0].display == "Yes");
     CHECK(d->fields[1].display == "auto");
-    const DeviceField* rpm = field(*d, "spindle_speed_setpoint_rpm");
-    REQUIRE(rpm);
-    CHECK(rpm->label == "Spindle speed setpoint rpm");
-    CHECK(rpm->type == FieldType::Integer);
-    CHECK(std::get<std::int64_t>(*rpm->value) == 1500);
-    CHECK(rpm->display == "1500 -> 1800 rpm");
-    CHECK(rpm->minimum == 800.0);
-    CHECK(rpm->maximum == 3000.0);
-    CHECK(rpm->valid());
+    CHECK(d->hidden_fields == 0);
+    CHECK(field(*d, "spindle_speed_setpoint_rpm") == nullptr);
 
-    REQUIRE(d->actions.size() == 4);
-    const DeviceAction& off = d->actions[0];
-    CHECK(off.action_instance_id == "coolant.off");
-    CHECK(off.action_id == "coolant.off");
-    CHECK(off.label == "Coolant off");
-    CHECK(off.kind == ActionKind::Command);
-    CHECK(off.enabled);
-    CHECK(off.expected_device_version == 412);
-    CHECK(off.payload == R"({"properties":{"coolant_on":false}})");
-    CHECK_FALSE(off.clear_property);
-    CHECK(d->actions[1].enabled);
-    CHECK_FALSE(d->actions[2].enabled);
-    CHECK(d->actions[2].disabled_reason == "Out of range: spindle_speed_setpoint_rpm");
-    CHECK_FALSE(d->actions[3].enabled);
-    CHECK(d->actions[3].disabled_reason == "Not allowed: mode");
+    // Controls: one per allowed property, in the allowlist's order (D-117).
+    REQUIRE(d->controls.size() == 2);
+    const DeviceControl& rpm = d->controls[0];
+    CHECK(rpm.property == "spindle_speed_setpoint_rpm");
+    CHECK(rpm.label == "Spindle speed setpoint");
+    CHECK(rpm.kind == ControlKind::Number);
+    CHECK(rpm.rule.type == FieldType::Integer);
+    CHECK(rpm.rule.minimum == 800.0);
+    CHECK(rpm.rule.maximum == 3000.0);
+    CHECK(rpm.rule.unit == "rpm");
+    CHECK(rpm.reported == FieldValue{std::int64_t{1500}});
+    CHECK(rpm.desired == FieldValue{std::int64_t{1800}});
+    CHECK(rpm.state == PropertyState::Pending);
+    CHECK(rpm.display == "1500 -> 1800 rpm");
+    CHECK_FALSE(rpm.invalid_reason);
+    const DeviceControl& coolant = d->controls[1];
+    CHECK(coolant.kind == ControlKind::Toggle);
+    CHECK(coolant.display == "Yes");
+    CHECK(coolant.state == PropertyState::NoneDesired);
+    CHECK_FALSE(coolant.desired);
+}
+
+TEST_CASE("twin status: controls from allowed rules") {
+    const char* allowed =
+        R"("allowed": {"spindle_speed_setpoint_rpm": {"type": "integer", "min": 800, "max": 3000, "unit": "rpm"},
+              "coolant_on": {"type": "boolean"}})";
+    std::string body = replace(kStatus, allowed, R"("allowed": {
+        "mode": {"type": "string", "enum": ["auto", "manual", "maintenance"], "description": "Operating mode."},
+        "label": {"type": "string", "max_length": 4},
+        "feed_override_pct": {"type": "integer", "min": 50, "max": 120, "unit": "%"},
+        "speed": {"type": "integer", "enum": [1, 2, 3]},
+        "rpm": {"type": "integer"},
+        "Bad Key": {"type": "boolean"},
+        "odd": {"type": "colour"},
+        "flat": 3})");
+    auto d = parse_twin_status(body, kUuid);
+    REQUIRE(d.has_value());
+    REQUIRE(d->controls.size() == 5); // Bad names, unknown types and non-objects are skipped.
+
+    const DeviceControl* mode = control(*d, "mode");
+    REQUIRE(mode);
+    CHECK(mode->kind == ControlKind::Choice);
+    REQUIRE(mode->rule.choices.size() == 3);
+    CHECK(mode->rule.choices[1] == FieldValue{std::string("manual")});
+    CHECK(mode->rule.description == "Operating mode.");
+    CHECK(mode->display == "auto");
+    // "mode" is a control, so it is no longer a field.
+    CHECK(field(*d, "mode") == nullptr);
+
+    const DeviceControl* label = control(*d, "label");
+    REQUIRE(label);
+    CHECK(label->kind == ControlKind::NotEditable);
+    CHECK(label->not_editable_reason == "Text input not supported");
+    CHECK(label->rule.max_length == 4);
+    CHECK(label->display == "-"); // Never reported.
+
+    const DeviceControl* feed = control(*d, "feed_override_pct");
+    REQUIRE(feed);
+    CHECK(feed->label == "Feed override");
+    CHECK(feed->display == "- %");
+
+    const DeviceControl* speed = control(*d, "speed");
+    REQUIRE(speed);
+    CHECK(speed->kind == ControlKind::Choice);
+    CHECK(speed->rule.choices[0] == FieldValue{std::int64_t{1}});
+
+    const DeviceControl* rpm = control(*d, "rpm");
+    REQUIRE(rpm);
+    CHECK(rpm->not_editable_reason == "No range");
+
+    // The spindle and coolant are no longer allowed: they are fields again.
+    CHECK(field(*d, "spindle_speed_setpoint_rpm"));
+    CHECK(field(*d, "coolant_on"));
+}
+
+TEST_CASE("twin status: at most 32 controls") {
+    std::string rules;
+    for (int i = 0; i < 40; ++i) {
+        rules += (i ? ", " : "") + std::string(R"("p)") + std::to_string(i) + R"(": {"type": "boolean"})";
+    }
+    std::string body = replace(
+        kStatus,
+        R"("allowed": {"spindle_speed_setpoint_rpm": {"type": "integer", "min": 800, "max": 3000, "unit": "rpm"},
+              "coolant_on": {"type": "boolean"}})",
+        "\"allowed\": {" + rules + "}");
+    auto d = parse_twin_status(body, kUuid);
+    REQUIRE(d.has_value());
+    CHECK(d->controls.size() == kMaxControls);
+    CHECK(d->controls.back().property == "p31");
+}
+
+TEST_CASE("twin status: sensors put alarms and invalid values first, show 24 and count the rest") {
+    std::string reported;
+    for (int i = 0; i < 30; ++i) {
+        reported += "\"s" + std::to_string(i) + "\": " + std::to_string(i) + ", ";
+    }
+    reported += R"("alarm_code": "TWF", "alarm_text": "", "blob": [1], )";
+    std::string body = replace(kStatus, R"("reported": {"run": true, "mode": "auto",)",
+                               "\"reported\": {" + reported + R"("run": true, "mode": "auto",)");
+    auto d = parse_twin_status(body, kUuid);
+    REQUIRE(d.has_value());
+    REQUIRE(d->fields.size() == kMaxFieldsShown);
+    CHECK(d->fields[0].id == "alarm_code");
+    CHECK(d->fields[0].alarm);
+    CHECK(d->fields[1].id == "blob"); // Invalid: an array.
+    CHECK_FALSE(d->fields[1].valid());
+    CHECK(d->fields[2].id == "s0");
+    // 30 + 3 + run + mode = 35 sensors (the spindle and coolant are controls).
+    CHECK(d->hidden_fields == 35 - kMaxFieldsShown);
+
+    // At most 64 reported keys are read.
+    std::string many;
+    for (int i = 0; i < 100; ++i) {
+        many += "\"m" + std::to_string(i) + "\": 1, ";
+    }
+    body = replace(kStatus, R"("reported": {"run": true, "mode": "auto",)",
+                   "\"reported\": {" + many + R"("run": true, "mode": "auto",)");
+    d = parse_twin_status(body, kUuid);
+    REQUIRE(d.has_value());
+    CHECK(d->fields.size() + d->hidden_fields == kMaxFieldsRead);
 }
 
 TEST_CASE("twin status: severity from property states") {
@@ -175,7 +268,7 @@ TEST_CASE("twin status: severity from property states") {
                     R"([{"property": "spindle_speed_setpoint_rpm", "desired": 1800, "reported": 1500,
                   "has_reported": true, "state": "pending", "pending_seconds": 12.4}])",
                     properties);
-        auto d = parse_twin_status(body, kUuid, {});
+        auto d = parse_twin_status(body, kUuid);
         REQUIRE(d.has_value());
         return d->status;
     };
@@ -195,30 +288,24 @@ TEST_CASE("twin status: severity from property states") {
     CHECK(s.label == "Unknown state");
 }
 
-TEST_CASE("twin status: read-only twin, missing profile, odd values") {
+TEST_CASE("twin status: read-only twin, odd values") {
     std::string ro = replace(kStatus, R"("can_write": true)", R"("can_write": false)");
-    auto d = parse_twin_status(ro, kUuid, cnc_presets());
+    auto d = parse_twin_status(ro, kUuid);
     REQUIRE(d.has_value());
-    REQUIRE_FALSE(d->actions.empty());
-    CHECK_FALSE(d->actions[0].enabled);
-    CHECK(d->actions[0].disabled_reason == "Read-only twin");
+    CHECK_FALSE(d->can_write);
+    CHECK(d->controls.size() == 2); // Still shown, not editable (spec 10.2).
 
-    // No presets for the profile: no actions.
-    d = parse_twin_status(kStatus, kUuid, {});
-    REQUIRE(d.has_value());
-    CHECK(d->actions.empty());
-
-    // A reported value outside the allowlist range is an invalid field.
+    // A reported value outside the rule makes the control's value invalid.
     std::string out = replace(kStatus, R"("spindle_speed_setpoint_rpm": 1500, "coolant_on")",
                               R"("spindle_speed_setpoint_rpm": 9000, "coolant_on")");
-    d = parse_twin_status(out, kUuid, {});
+    d = parse_twin_status(out, kUuid);
     REQUIRE(d.has_value());
-    CHECK_FALSE(field(*d, "spindle_speed_setpoint_rpm")->valid());
+    CHECK(control(*d, "spindle_speed_setpoint_rpm")->invalid_reason == "Out of range");
 
     // Objects and arrays are not displayable; keys that are not codes are skipped.
     std::string odd = replace(kStatus, R"("run": true,)",
                               R"("run": {"x": 1}, "Bad Key": 1, "load": 0.25, "Axis_X": 2, "_raw": 3,)");
-    d = parse_twin_status(odd, kUuid, {});
+    d = parse_twin_status(odd, kUuid);
     REQUIRE(d.has_value());
     CHECK_FALSE(field(*d, "run")->valid());
     CHECK(field(*d, "Bad Key") == nullptr);
@@ -229,10 +316,10 @@ TEST_CASE("twin status: read-only twin, missing profile, odd values") {
     CHECK(field(*d, "load")->display == "0.25");
     CHECK(field(*d, "load")->type == FieldType::Float);
 
-    // A desired value that was never reported.
+    // A desired value that was never reported, on a property that is not a control.
     std::string desired_only = replace(kStatus, R"("desired": {"spindle_speed_setpoint_rpm": 1800})",
                                        R"("desired": {"spindle_speed_setpoint_rpm": 1800, "fan_on": true})");
-    d = parse_twin_status(desired_only, kUuid, {});
+    d = parse_twin_status(desired_only, kUuid);
     REQUIRE(d.has_value());
     REQUIRE(field(*d, "fan_on"));
     CHECK(field(*d, "fan_on")->display == "- -> Yes");
@@ -242,17 +329,17 @@ TEST_CASE("twin status: nullable top-level fields") {
     std::string nulls = replace(kStatus, R"("name": "cnc-mill-01", "board_type": "gateway",
   "profile": "cnc_mill", "revision": 412,)",
                                 R"("name": null, "board_type": null, "profile": null, "revision": null,)");
-    auto d = parse_twin_status(nulls, kUuid, cnc_presets());
+    auto d = parse_twin_status(nulls, kUuid);
     REQUIRE(d.has_value());
     CHECK(d->version == 0);
     CHECK_FALSE(d->name);
-    CHECK(d->actions.empty()); // No profile, no presets.
+    CHECK(d->controls.size() == 2); // Controls come from `allowed`, not the profile.
 
     // pending_seconds may be null; confirm_timeout is a number.
     std::string ages = replace(kStatus, R"("pending_seconds": 12.4)", R"("pending_seconds": null)");
-    CHECK(parse_twin_status(ages, kUuid, {}));
-    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("confirm_timeout": 60)", R"("confirm_timeout": "60")"),
-                                  kUuid, {}));
+    CHECK(parse_twin_status(ages, kUuid));
+    CHECK_FALSE(
+        parse_twin_status(replace(kStatus, R"("confirm_timeout": 60)", R"("confirm_timeout": "60")"), kUuid));
 }
 
 TEST_CASE("twin status: converging only while a value is pending") {
@@ -262,7 +349,7 @@ TEST_CASE("twin status: converging only while a value is pending") {
                     R"([{"property": "spindle_speed_setpoint_rpm", "desired": 1800, "reported": 1500,
                   "has_reported": true, "state": "pending", "pending_seconds": 12.4}])",
                     properties);
-        auto d = parse_twin_status(body, kUuid, {});
+        auto d = parse_twin_status(body, kUuid);
         REQUIRE(d.has_value());
         return d->converging;
     };
@@ -274,80 +361,14 @@ TEST_CASE("twin status: converging only while a value is pending") {
         converging(R"([{"property": "a", "state": "unconfirmed"}, {"property": "b", "state": "pending"}])"));
 }
 
-TEST_CASE("twin status: presets against enum, max_length and types") {
-    const char* allowed =
-        R"("allowed": {"spindle_speed_setpoint_rpm": {"type": "integer", "min": 800, "max": 3000, "unit": "rpm"},
-              "coolant_on": {"type": "boolean"}})";
-    std::string body = replace(kStatus, allowed, R"("allowed": {
-        "mode": {"type": "string", "enum": ["auto", "manual", "maintenance"]},
-        "label": {"type": "string", "max_length": 4},
-        "note": {"type": "string"},
-        "feed": {"type": "number", "min": 50, "max": 120},
-        "rpm": {"type": "integer"}})");
-    S4tActionProfiles p;
-    p["cnc_mill"] = {
-        {"m.manual", "Manual", ActionKind::Command, {{"mode", std::string("manual")}}},
-        {"m.turbo", "Turbo", ActionKind::Command, {{"mode", std::string("turbo")}}},
-        {"l.long", "Label", ActionKind::Command, {{"label", std::string("abcde")}}},
-        {"n.long", "Note", ActionKind::Command, {{"note", std::string(257, 'x')}}},
-    };
-    auto d = parse_twin_status(body, kUuid, p);
-    REQUIRE(d.has_value());
-    REQUIRE(d->actions.size() == 4);
-    CHECK(d->actions[0].enabled);
-    CHECK(d->actions[1].disabled_reason == "Not an allowed value: mode");
-    CHECK(d->actions[2].disabled_reason == "Too long: label");
-    CHECK(d->actions[3].disabled_reason == "Too long: note"); // max_length defaults to 256.
-
-    p["cnc_mill"] = {
-        {"f.int", "Feed 100", ActionKind::Command, {{"feed", std::int64_t{100}}}}, // An integer is a number.
-        {"f.bool", "Feed on", ActionKind::Command, {{"feed", true}}},              // A boolean is not.
-        {"r.float", "Rpm 1.5", ActionKind::Command, {{"rpm", 1.5}}},
-    };
-    d = parse_twin_status(body, kUuid, p);
-    REQUIRE(d.has_value());
-    REQUIRE(d->actions.size() == 3);
-    CHECK(d->actions[0].enabled);
-    CHECK(d->actions[1].disabled_reason == "Wrong type: feed");
-    CHECK(d->actions[2].disabled_reason == "Wrong type: rpm");
-}
-
-TEST_CASE("twin status: clear presets") {
-    S4tActionPreset clear_rpm{"rpm.withdraw", "Withdraw speed", ActionKind::Command, {}};
-    clear_rpm.clear = "spindle_speed_setpoint_rpm";
-    S4tActionPreset clear_fan{"fan.withdraw", "Withdraw fan", ActionKind::Command, {}};
-    clear_fan.clear = "fan_on"; // Not desired, and not on the allowlist.
-    S4tActionProfiles p;
-    p["cnc_mill"] = {clear_rpm, clear_fan};
-
-    auto d = parse_twin_status(kStatus, kUuid, p);
-    REQUIRE(d.has_value());
-    REQUIRE(d->actions.size() == 2);
-    CHECK(d->actions[0].enabled);
-    CHECK(d->actions[0].clear_property == "spindle_speed_setpoint_rpm");
-    CHECK(d->actions[0].payload.empty());
-    CHECK_FALSE(d->actions[1].enabled);
-    CHECK(d->actions[1].disabled_reason == "Nothing to withdraw");
-
-    // Withdrawing ignores the allowlist, but needs a write role.
-    std::string other = replace(kStatus, R"("desired": {"spindle_speed_setpoint_rpm": 1800})",
-                                R"("desired": {"spindle_speed_setpoint_rpm": 1800, "fan_on": true})");
-    d = parse_twin_status(other, kUuid, p);
-    REQUIRE(d.has_value());
-    CHECK(d->actions[1].enabled);
-    d = parse_twin_status(replace(other, R"("can_write": true)", R"("can_write": false)"), kUuid, p);
-    REQUIRE(d.has_value());
-    CHECK(d->actions[1].disabled_reason == "Read-only twin");
-}
-
 TEST_CASE("twin status: rejected responses") {
-    CHECK_FALSE(parse_twin_status(kStatus, "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60", {}));
-    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("revision": 412)", R"("revision": "412")"), kUuid, {}));
-    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("revision": 412)", R"("revision": -1)"), kUuid, {}));
-    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("can_write": true)", R"("can_write": 1)"), kUuid, {}));
-    CHECK_FALSE(parse_twin_status(R"({"uuid": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13", "name": "broken"})",
-                                  kUuid, {}));
-    CHECK_FALSE(parse_twin_status("[]", kUuid, {}));
+    CHECK_FALSE(parse_twin_status(kStatus, "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60"));
+    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("revision": 412)", R"("revision": "412")"), kUuid));
+    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("revision": 412)", R"("revision": -1)"), kUuid));
+    CHECK_FALSE(parse_twin_status(replace(kStatus, R"("can_write": true)", R"("can_write": 1)"), kUuid));
+    CHECK_FALSE(
+        parse_twin_status(R"({"uuid": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13", "name": "broken"})", kUuid));
+    CHECK_FALSE(parse_twin_status("[]", kUuid));
 }
 
 TEST_CASE("Keystone login body") {
@@ -397,11 +418,10 @@ TEST_CASE("S4T health and errors") {
 
 TEST_CASE("S4T write results") {
     ActionInvocation inv;
-    inv.action_instance_id = "coolant.off";
-    inv.action_id = "coolant.off";
     inv.device_id = kUuid;
+    inv.property = "coolant_on";
+    inv.value = false;
     inv.client_request_id = "018fa7d4-8fd4-7b50-a386-71df1ee5513d";
-    inv.payload = R"({"properties":{"coolant_on":false}})";
     const char* kWritten = R"({"ok": true, "correlation_id": "6b1e0f3a-2c4d-4e8f-9a1b-3c5d7e9f1a2b",
                               "properties": {"coolant_on": false}})";
     auto a = parse_desired_result(kWritten, inv);
@@ -409,7 +429,7 @@ TEST_CASE("S4T write results") {
     CHECK(a->client_request_id == inv.client_request_id);
     CHECK(a->device_id == kUuid);
     CHECK_FALSE(a->device_name);
-    CHECK(a->action_id == "coolant.off");
+    CHECK(a->property == "coolant_on");
     CHECK(a->result == ActionResultKind::Accepted);
     CHECK(a->correlation_id == "6b1e0f3a-2c4d-4e8f-9a1b-3c5d7e9f1a2b");
     CHECK(a->status_label == "Waiting for the device");
@@ -419,8 +439,8 @@ TEST_CASE("S4T write results") {
     CHECK_FALSE(parse_desired_result(R"({"ok": true, "correlation_id": "x"})", inv));
     CHECK_FALSE(parse_desired_result(kStatus, inv));
 
-    inv.clear_property = "spindle_speed_setpoint_rpm";
-    inv.payload.clear();
+    inv.property = "spindle_speed_setpoint_rpm";
+    inv.value.reset();
     auto c = parse_clear_result(
         R"({"ok": true, "correlation_id": "c-1", "property": "spindle_speed_setpoint_rpm"})", inv);
     REQUIRE(c.has_value());

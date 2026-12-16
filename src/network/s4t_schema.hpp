@@ -5,7 +5,6 @@
 // Device model so the HUD stays protocol-agnostic. nlohmann/json stays inside
 // s4t_schema.cpp.
 
-#include "config/config.hpp"
 #include "model/action.hpp"
 #include "model/auth.hpp"
 #include "model/device.hpp"
@@ -13,7 +12,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,8 +19,6 @@
 #include <vector>
 
 namespace btxr {
-
-using S4tActionProfiles = std::map<std::string, std::vector<S4tActionPreset>>;
 
 // Keystone password credentials. The user name and password come from the
 // environment (spec 12.1); the rest from network.keystone.
@@ -65,10 +61,9 @@ std::expected<MarkerBinding, std::string> parse_s4t_short_id(std::string_view bo
                                                              const MarkerId& requested);
 
 // `GET /twin/{uuid}/status` as a Device: revision becomes the version, the
-// property states give the status, reported values the fields, and the
-// presets for the twin's profile its actions.
-std::expected<Device, std::string> parse_twin_status(std::string_view body, std::string_view requested_uuid,
-                                                     const S4tActionProfiles& presets);
+// property states give the status, the `allowed` rules the controls, and the
+// other reported values the fields (D-117, D-119).
+std::expected<Device, std::string> parse_twin_status(std::string_view body, std::string_view requested_uuid);
 
 // `{"ok": true, ...}`; the counters are ignored.
 std::expected<ServiceHealth, std::string> parse_s4t_health(std::string_view body);

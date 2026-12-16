@@ -1,16 +1,28 @@
 {
   "_comment": "Mock S4T data (docs/api-s4t.md, scripts/mock-service.bb). keystone: users and projects for POST /v3/auth/tokens. rooms: room -> short id -> twin uuid. twins: keyed by uuid, served by GET /twin/{uuid}/status. A twin's optional \"_mock\" object sets desired_age_s (how long ago each desired value was set, default 0), converge_ms (delay after which reported takes the desired value; absent means never), delay_ms or raw. It is never sent to the client.",
-
   "keystone": {
     "users": [
-      { "id": "8f3c2a1e5b7d4c9f", "name": "glasses", "domain": "Default", "password": "glasses-dev",
-        "projects": ["smart-e"], "roles": ["member"] }
+      {
+        "id": "8f3c2a1e5b7d4c9f",
+        "name": "glasses",
+        "domain": "Default",
+        "password": "glasses-dev",
+        "projects": [
+          "smart-e"
+        ],
+        "roles": [
+          "member"
+        ]
+      }
     ],
     "projects": [
-      { "id": "b21e7f40c3d94a5e", "name": "smart-e", "domain": "Default" }
+      {
+        "id": "b21e7f40c3d94a5e",
+        "name": "smart-e",
+        "domain": "Default"
+      }
     ]
   },
-
   "rooms": {
     "building-a": {
       "0": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13",
@@ -20,10 +32,10 @@
       "5": "d4e5f6a7-1b2c-4d3e-8f90-a1b2c3d4e5f6",
       "6": "e0e0e0e0-0000-4000-8000-000000000006",
       "7": "7b7c7d7e-1111-4222-9333-444455556666",
-      "8": "5a5b5c5d-2222-4333-8444-555566667777"
+      "8": "5a5b5c5d-2222-4333-8444-555566667777",
+      "9": "9c9c9c9c-3333-4444-8555-666677778888"
     }
   },
-
   "twins": {
     "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13": {
       "uuid": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13",
@@ -31,25 +43,78 @@
       "board_type": "gateway",
       "profile": "cnc_mill",
       "revision": 412,
-      "reported": { "run": true, "mode": "auto", "spindle_speed_setpoint_rpm": 1500, "feed_override_pct": 100,
-                    "coolant_on": true },
-      "desired": { "spindle_speed_setpoint_rpm": 1800 },
+      "reported": {
+        "machine_state": "running",
+        "spindle_speed_rpm": 1498,
+        "torque_nm": 41.2,
+        "spindle_power_kw": 6.46,
+        "process_temperature_c": 38.2,
+        "air_temperature_c": 21.0,
+        "vibration_mm_s": 2.31,
+        "tool_wear_min": 118.4,
+        "tool_life_remaining_min": 101.6,
+        "parts_produced": 312,
+        "operating_hours": 1204.5,
+        "energy_kwh": 7765.2,
+        "alarm_code": "",
+        "alarm_text": "",
+        "restart_interlock": false,
+        "run": true,
+        "mode": "auto",
+        "spindle_speed_setpoint_rpm": 1500,
+        "feed_override_pct": 100,
+        "coolant_on": true
+      },
+      "desired": {
+        "spindle_speed_setpoint_rpm": 1800
+      },
       "allowed": {
-        "run": { "type": "boolean", "description": "Machine running." },
-        "mode": { "type": "string", "enum": ["auto", "manual", "maintenance"], "description": "Operating mode." },
-        "spindle_speed_setpoint_rpm": { "type": "integer", "min": 800, "max": 3000, "unit": "rpm",
-                                        "description": "Spindle speed setpoint." },
-        "feed_override_pct": { "type": "integer", "min": 50, "max": 120, "unit": "%" },
-        "coolant_on": { "type": "boolean" }
+        "run": {
+          "type": "boolean",
+          "description": "Machine running."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual",
+            "maintenance"
+          ],
+          "description": "Operating mode."
+        },
+        "spindle_speed_setpoint_rpm": {
+          "type": "integer",
+          "min": 800,
+          "max": 3000,
+          "unit": "rpm",
+          "description": "Spindle speed setpoint."
+        },
+        "feed_override_pct": {
+          "type": "integer",
+          "min": 50,
+          "max": 120,
+          "unit": "%",
+          "description": "Feed rate override."
+        },
+        "coolant_on": {
+          "type": "boolean",
+          "description": "Coolant pump."
+        }
       },
       "can_write": true,
       "confirm_timeout": 60,
       "_mock": {
-        "desired_age_s": { "spindle_speed_setpoint_rpm": 12 },
-        "converge_ms": { "spindle_speed_setpoint_rpm": 30000, "coolant_on": 3000, "mode": 4000, "run": 2000 }
+        "desired_age_s": {
+          "spindle_speed_setpoint_rpm": 12
+        },
+        "converge_ms": {
+          "spindle_speed_setpoint_rpm": 30000,
+          "coolant_on": 3000,
+          "mode": 4000,
+          "run": 2000
+        }
       }
     },
-
     "5a5b5c5d-2222-4333-8444-555566667777": {
       "uuid": "5a5b5c5d-2222-4333-8444-555566667777",
       "name": "cnc-mill-02",
@@ -59,78 +124,273 @@
       "reported": {},
       "desired": {},
       "allowed": {
-        "spindle_speed_setpoint_rpm": { "type": "integer", "min": 800, "max": 3000, "unit": "rpm" },
-        "coolant_on": { "type": "boolean" }
+        "spindle_speed_setpoint_rpm": {
+          "type": "integer",
+          "min": 800,
+          "max": 3000,
+          "unit": "rpm"
+        },
+        "coolant_on": {
+          "type": "boolean"
+        }
       },
       "can_write": true,
       "confirm_timeout": 60
     },
-
     "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60": {
       "uuid": "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60",
       "name": "printer-3d",
       "board_type": "gateway",
       "profile": "printer",
       "revision": 8,
-      "reported": { "printing": false, "nozzle_temp_c": 205.5, "fan_on": true },
-      "desired": { "nozzle_temp_c": 205.5, "fan_on": true },
+      "reported": {
+        "printing": false,
+        "nozzle_temp_c": 205.5,
+        "fan_on": true
+      },
+      "desired": {
+        "nozzle_temp_c": 205.5,
+        "fan_on": true
+      },
       "allowed": {
-        "nozzle_temp_c": { "type": "number", "min": 0, "max": 280, "unit": "C" },
-        "fan_on": { "type": "boolean" }
+        "nozzle_temp_c": {
+          "type": "number",
+          "min": 0,
+          "max": 280,
+          "unit": "C"
+        },
+        "fan_on": {
+          "type": "boolean"
+        }
       },
       "can_write": true,
       "confirm_timeout": 60,
-      "_mock": { "converge_ms": { "nozzle_temp_c": 8000, "fan_on": 2000 } }
+      "_mock": {
+        "converge_ms": {
+          "nozzle_temp_c": 8000,
+          "fan_on": 2000
+        }
+      }
     },
-
     "a1f47b03-9c2e-4d6a-b8e5-7f30d2c9e481": {
       "uuid": "a1f47b03-9c2e-4d6a-b8e5-7f30d2c9e481",
       "name": "compressor",
       "board_type": "gateway",
       "profile": "compressor",
       "revision": 3,
-      "reported": { "running": true, "pressure_bar": 6.5 },
-      "desired": { "pressure_bar": 8.0 },
+      "reported": {
+        "running": true,
+        "pressure_bar": 6.5
+      },
+      "desired": {
+        "pressure_bar": 8.0
+      },
       "allowed": {
-        "pressure_bar": { "type": "number", "min": 0, "max": 10, "unit": "bar" },
-        "running": { "type": "boolean" }
+        "pressure_bar": {
+          "type": "number",
+          "min": 0,
+          "max": 10,
+          "unit": "bar"
+        },
+        "running": {
+          "type": "boolean"
+        }
       },
       "can_write": true,
       "confirm_timeout": 60,
-      "_mock": { "desired_age_s": { "pressure_bar": 300 } }
+      "_mock": {
+        "desired_age_s": {
+          "pressure_bar": 300
+        }
+      }
     },
-
     "7b7c7d7e-1111-4222-9333-444455556666": {
       "uuid": "7b7c7d7e-1111-4222-9333-444455556666",
       "name": "notice-board",
       "board_type": "display",
       "profile": "notice_board",
       "revision": 1,
-      "reported": { "message": "Maintenance Friday", "contact": "Facilities, ext. 4410" },
+      "reported": {
+        "message": "Maintenance Friday",
+        "contact": "Facilities, ext. 4410"
+      },
       "desired": {},
-      "allowed": {},
+      "allowed": {
+        "display_on": {
+          "type": "boolean",
+          "description": "Display power."
+        },
+        "message": {
+          "type": "string",
+          "max_length": 64,
+          "description": "Text on the board."
+        }
+      },
       "can_write": false,
       "confirm_timeout": 60
     },
-
     "d4e5f6a7-1b2c-4d3e-8f90-a1b2c3d4e5f6": {
       "uuid": "d4e5f6a7-1b2c-4d3e-8f90-a1b2c3d4e5f6",
       "name": "slow-device",
       "board_type": null,
       "profile": null,
       "revision": 1,
-      "reported": { "ok": true },
+      "reported": {
+        "ok": true
+      },
       "desired": {},
       "allowed": {},
       "can_write": false,
       "confirm_timeout": 60,
-      "_mock": { "delay_ms": 5000 }
+      "_mock": {
+        "delay_ms": 5000
+      }
     },
-
     "e0e0e0e0-0000-4000-8000-000000000006": {
       "uuid": "e0e0e0e0-0000-4000-8000-000000000006",
       "name": "broken-device",
-      "_mock": { "raw": "{\"uuid\": \"e0e0e0e0-0000-4000-8000-000000000006\", \"name\": \"broken\"}" }
+      "_mock": {
+        "raw": "{\"uuid\": \"e0e0e0e0-0000-4000-8000-000000000006\", \"name\": \"broken\"}"
+      }
+    },
+    "9c9c9c9c-3333-4444-8555-666677778888": {
+      "uuid": "9c9c9c9c-3333-4444-8555-666677778888",
+      "name": "machining-cell",
+      "board_type": "gateway",
+      "profile": "cnc_cell",
+      "revision": 77,
+      "reported": {
+        "axis_x_position_mm": 10.5,
+        "axis_y_position_mm": 21.0,
+        "axis_z_position_mm": 31.5,
+        "axis_a_position_mm": 42.0,
+        "axis_b_position_mm": 52.5,
+        "axis_c_position_mm": 63.0,
+        "zone_1_temperature_c": 21.0,
+        "zone_2_temperature_c": 22.0,
+        "zone_3_temperature_c": 23.0,
+        "zone_4_temperature_c": 24.0,
+        "zone_5_temperature_c": 25.0,
+        "zone_6_temperature_c": 26.0,
+        "zone_7_temperature_c": 27.0,
+        "zone_8_temperature_c": 28.0,
+        "zone_9_temperature_c": 29.0,
+        "zone_10_temperature_c": 30.0,
+        "zone_11_temperature_c": 31.0,
+        "zone_12_temperature_c": 32.0,
+        "machine_state": "alarm",
+        "alarm_code": "HDF",
+        "alarm_text": "Heat dissipation failure",
+        "restart_interlock": true,
+        "parts_produced": 87,
+        "operating_hours": 312.25,
+        "energy_kwh": 1290.4,
+        "coolant_flow_l_min": 0.0,
+        "door_closed": true,
+        "operator": "shift-b",
+        "program": "O1042",
+        "tool_number": 7,
+        "run": false,
+        "mode": "maintenance",
+        "spindle_speed_setpoint_rpm": 1200,
+        "feed_override_pct": 100,
+        "coolant_on": false,
+        "chuck_pressure_bar": 6.5,
+        "light_tower": "red",
+        "work_offset": 54,
+        "tool_change": false,
+        "operator_note": "Check coolant pump"
+      },
+      "desired": {
+        "run": false
+      },
+      "allowed": {
+        "run": {
+          "type": "boolean",
+          "description": "Machine running."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual",
+            "maintenance"
+          ],
+          "description": "Operating mode."
+        },
+        "spindle_speed_setpoint_rpm": {
+          "type": "integer",
+          "min": 800,
+          "max": 3000,
+          "unit": "rpm",
+          "description": "Spindle speed setpoint."
+        },
+        "feed_override_pct": {
+          "type": "integer",
+          "min": 50,
+          "max": 120,
+          "unit": "%",
+          "description": "Feed rate override."
+        },
+        "coolant_on": {
+          "type": "boolean",
+          "description": "Coolant pump."
+        },
+        "chuck_pressure_bar": {
+          "type": "number",
+          "min": 2,
+          "max": 10,
+          "unit": "bar",
+          "description": "Chuck clamping pressure."
+        },
+        "light_tower": {
+          "type": "string",
+          "enum": [
+            "off",
+            "green",
+            "amber",
+            "red"
+          ]
+        },
+        "work_offset": {
+          "type": "integer",
+          "enum": [
+            54,
+            55,
+            56,
+            57
+          ],
+          "description": "Work offset (G54-G57)."
+        },
+        "tool_change": {
+          "type": "boolean"
+        },
+        "spindle_override_pct": {
+          "type": "integer",
+          "unit": "%",
+          "description": "No bounds: not editable."
+        },
+        "operator_note": {
+          "type": "string",
+          "max_length": 80,
+          "description": "Free text: not editable."
+        }
+      },
+      "can_write": true,
+      "confirm_timeout": 60,
+      "_mock": {
+        "converge_ms": {
+          "run": 2000,
+          "mode": 3000,
+          "spindle_speed_setpoint_rpm": 6000,
+          "feed_override_pct": 2000,
+          "coolant_on": 2000,
+          "chuck_pressure_bar": 4000,
+          "light_tower": 1000,
+          "work_offset": 1000,
+          "tool_change": 3000
+        }
+      }
     }
   }
 }

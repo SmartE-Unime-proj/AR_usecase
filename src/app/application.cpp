@@ -1,5 +1,6 @@
 #include "app/application.hpp"
 
+#include "actions/controls.hpp"
 #include "actions/uuid.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "detection/apriltag_detector.hpp"
@@ -84,14 +85,14 @@ std::string new_client_request_id() {
     return format_uuid_v7(static_cast<std::uint64_t>(unix_ms), random);
 }
 
-Color completion_color(InvocationState state) {
+Color completion_color(WriteState state) {
     switch (state) {
-    case InvocationState::Succeeded:
+    case WriteState::Succeeded:
         return kOkColor;
-    case InvocationState::Failed:
+    case WriteState::Failed:
         return kErrorColor;
-    case InvocationState::Pending:
-    case InvocationState::Unknown:
+    case WriteState::Pending:
+    case WriteState::Unknown:
         break;
     }
     return kWarnColor;
@@ -266,7 +267,6 @@ bool Application::start_network() {
     }
     // The worker keeps the only copy of the credentials.
     network_ = std::make_unique<NetworkWorker>(std::move(*client), std::move(*auth_client),
-                                               ProtocolContext{config_.network.s4t_actions},
                                                std::exchange(options_.credentials, std::nullopt));
     log::info("network", "network_ready",
               {{"base_url", config_.network.base_url},
@@ -322,7 +322,7 @@ void Application::loop() {
         log_tracker_events(expiry, false);
         update_selection(now);
         sync_devices(now);
-        sync_menu();
+        sync_controls();
         render(now);
         log_stats(now, false);
 
@@ -353,10 +353,14 @@ void Application::handle_hud_action(InputAction action, TimePoint now) {
     log::debug("input", "action", {{"action", to_string(action)}});
     switch (action) {
     case InputAction::Back:
+        // Closing the panel discards every draft and ends the edit lock
+        // (spec 8.6, 10.3).
         if (selection_.state().panel_open) {
+            const bool drafts = controls_.has_drafts();
             selection_.close_panel(now);
-            menu_.reset();
-            log::info("selection", "panel_closed");
+            controls_.reset();
+            selection_.hold(false);
+            log::info("selection", "panel_closed", {{"drafts_discarded", drafts}});
         }
         break;
     case InputAction::EnterCalibration:
@@ -374,15 +378,30 @@ void Application::handle_hud_action(InputAction action, TimePoint now) {
     case InputAction::Refresh:
         refresh_selected(now);
         break;
-    // The menu belongs to the open panel; without one these do nothing.
+    // The controls belong to the open panel; without one these do nothing.
     case InputAction::NextItem:
-        menu_.next();
+        controls_.next();
         break;
     case InputAction::PreviousItem:
-        menu_.previous();
+        controls_.previous();
+        break;
+    case InputAction::IncreaseValue:
+        adjust_highlighted(+1, false, now);
+        break;
+    case InputAction::DecreaseValue:
+        adjust_highlighted(-1, false, now);
+        break;
+    case InputAction::IncreaseValueLarge:
+        adjust_highlighted(+1, true, now);
+        break;
+    case InputAction::DecreaseValueLarge:
+        adjust_highlighted(-1, true, now);
         break;
     case InputAction::Activate:
-        activate_highlighted(now);
+        send_draft(now);
+        break;
+    case InputAction::Withdraw:
+        withdraw_highlighted(now);
         break;
     }
 }
@@ -563,7 +582,7 @@ void Application::submit_requests(TimePoint now) {
         }
         directory_.set_auth(auth_.state()); // due() notices an expired token.
     }
-    std::ranges::move(actions_.take_requests(), std::back_inserter(requests));
+    std::ranges::move(writer_.take_requests(), std::back_inserter(requests));
     std::ranges::move(directory_.take_requests(), std::back_inserter(requests));
     if (network_) {
         if (auto probe = health_.due(now)) {
@@ -624,7 +643,9 @@ void Application::handle_result(const ApiResult& result, TimePoint now) {
                    {"severity", severity_name(device->status.severity)},
                    {"fields", device->fields.size()},
                    {"invalid_fields", invalid},
-                   {"actions", device->actions.size()},
+                   {"hidden_fields", device->hidden_fields},
+                   {"controls", device->controls.size()},
+                   {"can_write", device->can_write},
                    {"latency_ms", result.latency_ms}});
         for (const DeviceField& f : device->fields) {
             if (!f.valid()) {
@@ -684,94 +705,154 @@ void Application::handle_health_result(const ApiResult& result, TimePoint now) {
 }
 
 // Audit record (spec 19.2), then the result for the user, then a refresh:
-// the device version changed or may have changed, and the cached actions are
-// bound to the old one.
+// the twin changed or may have changed.
 void Application::handle_action_result(const ApiResult& result, TimePoint now) {
     const std::string requested_at =
         action_sent_at_.contains(result.request_id) ? action_sent_at_[result.request_id] : std::string();
     action_sent_at_.erase(result.request_id);
-    const std::optional<ActionCompletion> c = actions_.apply(result, now);
+    const std::optional<WriteCompletion> c = writer_.apply(result, now);
     if (!c) {
         log::debug("network", "stale_result_ignored", {{"request_id", result.request_id}});
         return;
     }
     const ApiFailure* f = result.failure();
-    const auto* done = std::get_if<ActionResult>(&result.outcome);
     const ActionInvocation& inv = c->invocation;
-    log::write(c->state == InvocationState::Succeeded ? log::Level::Info : log::Level::Warn, "action",
+    log::write(c->state == WriteState::Succeeded ? log::Level::Info : log::Level::Warn, "action",
                "action_completed",
                {{"request_id", result.request_id},
                 {"subject", options_.token_subject},
-                {"device_id", c->device_id},
+                {"device_id", inv.device_id},
                 {"device_name", c->device_name},
-                {"action_id", inv.action_id},
-                {"action_instance_id", inv.action_instance_id},
+                {"operation", inv.withdraw() ? "withdraw" : "set"},
+                {"property", inv.property},
+                {"value", inv.value ? format_value(*inv.value, "") : ""},
                 {"client_request_id", inv.client_request_id},
                 {"site_id", inv.marker.site_id},
                 {"family", inv.marker.family},
                 {"tag_id", inv.marker.tag_id},
-                {"expected_device_version", inv.expected_device_version},
+                {"device_version", inv.device_version},
                 {"requested_at", requested_at},
                 {"outcome", to_string(c->state)},
                 {"http_status", f ? f->http_status : result.http_status},
-                {"correlation_id", done ? done->correlation_id : ""},
+                {"correlation_id", c->correlation_id},
                 {"failure", f ? to_string(f->kind) : ""},
                 {"detail", f ? f->detail : ""},
-                {"device_version", c->device_version},
                 {"latency_ms", result.latency_ms}});
 
+    // An accepted write drops its draft, unless the draft has moved on since
+    // (spec 10.3). After a failure the draft stays, so Enter repeats it.
+    if (c->state == WriteState::Succeeded && inv.value && controls_.device_id() == inv.device_id) {
+        if (const FieldValue* draft = controls_.draft(inv.property);
+            draft && same_value(*draft, *inv.value)) {
+            controls_.drop_draft(inv.property);
+            selection_.hold(controls_.has_drafts());
+        }
+    }
     if (f && f->kind == FailureKind::Unauthenticated) {
         handle_auth_update(directory_.apply(result, now), result, now);
         if (directory_.auth() != AuthState::Rejected) {
-            notify(c->device_name + ": " + inv.action_label + " - not sent, logging in again", now,
-                   kWarnColor);
+            notify(c->device_name + ": " + inv.label + " - not sent, logging in again", now, kWarnColor);
         }
         return;
     }
-    // Names the original device, which may no longer be selected (spec 11.7).
-    notify(c->device_name + ": " + inv.action_label + " - " + c->text(), now, completion_color(c->state));
-    if (directory_.refresh(c->marker, now)) {
+    // Names the original twin, which may no longer be selected (spec 11.7).
+    notify(c->device_name + ": " + inv.label + " - " + c->text(), now, completion_color(c->state));
+    if (directory_.refresh(inv.marker, now)) {
         log::info("network", "refresh_requested",
-                  {{"site_id", c->marker.site_id},
-                   {"family", c->marker.family},
-                   {"tag_id", c->marker.tag_id},
+                  {{"site_id", inv.marker.site_id},
+                   {"family", inv.marker.family},
+                   {"tag_id", inv.marker.tag_id},
                    {"reason", "action_completed"}});
         submit_requests(now);
     }
 }
 
-// Explicit activation only (spec 8.3, 10.3): Enter on the highlighted row of
-// an open panel with live data.
-void Application::activate_highlighted(TimePoint now) {
+// The open panel's live twin and its highlighted control. Writes also need
+// the tag in view (`needs_present`); editing a draft does not.
+std::optional<Application::SelectedTwin> Application::selected_twin(TimePoint now, bool needs_present) {
     const SelectionState& s = selection_.state();
-    const std::optional<std::size_t> index = menu_.highlighted();
+    const std::optional<std::size_t> index = controls_.highlighted();
     if (!s.selected || !s.panel_open || !index) {
-        return;
+        return std::nullopt;
     }
     const DeviceView view = directory_.view(*s.selected);
-    if (view.state != DeviceViewState::Live) {
+    if (view.state != DeviceViewState::Live || *index >= view.device->controls.size()) {
+        return std::nullopt;
+    }
+    if (needs_present && s.lost) {
+        notify("Tag lost: not sent", now, kWarnColor);
+        return std::nullopt;
+    }
+    return SelectedTwin{*s.selected, view.device, &view.device->controls[*index]};
+}
+
+// Left/Right (spec 10.2): edit the highlighted control's draft. Any draft
+// holds the selection (spec 8.6).
+void Application::adjust_highlighted(int direction, bool large, TimePoint now) {
+    const auto twin = selected_twin(now, false);
+    if (!twin) {
         return;
     }
-    if (s.lost) {
-        notify("Tag lost: action not sent", now, kWarnColor);
+    const Edit e = controls_.adjust(*twin->device, direction, large);
+    if (e.outcome == EditOutcome::ReadOnlyTwin || e.outcome == EditOutcome::NotEditable) {
+        notify(twin->control->label + ": " + e.reason, now, kWarnColor);
+    }
+    selection_.hold(controls_.has_drafts());
+}
+
+// Explicit activation only (spec 8.3, 10.3): Enter sends the highlighted
+// control's draft. Without a draft it does nothing.
+void Application::send_draft(TimePoint now) {
+    const auto twin = selected_twin(now, false);
+    if (!twin || !controls_.draft(twin->control->property)) {
         return;
     }
-    const Device& device = *view.device;
-    const Activation a = actions_.activate(*s.selected, device, *index, new_client_request_id(), now);
-    switch (a.result) {
-    case ActivateResult::Disabled:
-        notify("Action disabled: " + a.reason, now, kWarnColor);
+    const FieldValue value = *controls_.draft(twin->control->property);
+    if (selection_.state().lost) {
+        notify("Tag lost: not sent", now, kWarnColor);
         return;
-    case ActivateResult::Busy:
-        notify("An action is already pending on " + device.name.value_or(device.device_id), now, kWarnColor);
+    }
+    const Submission sub =
+        writer_.set(twin->marker, *twin->device, *twin->control, value, new_client_request_id(), now);
+    switch (sub.result) {
+    case SubmitResult::Busy:
+        notify(twin->control->label + ": still waiting for the last request", now, kWarnColor);
         return;
-    case ActivateResult::Sent:
-    case ActivateResult::Retried:
+    case SubmitResult::Refused:
+        notify(twin->control->label + ": " + sub.reason, now, kWarnColor);
+        return;
+    case SubmitResult::Retried:
+        notify("Retrying with the same request id", now, kWarnColor);
+        break;
+    case SubmitResult::Sent:
         break;
     }
-    if (a.result == ActivateResult::Retried) {
-        notify("Retrying with the same request id", now, kWarnColor);
+    submit_requests(now);
+}
+
+// Delete (spec 10.3): withdraw the highlighted control's desired value.
+void Application::withdraw_highlighted(TimePoint now) {
+    const auto twin = selected_twin(now, true);
+    if (!twin) {
+        return;
     }
+    const Submission sub =
+        writer_.withdraw(twin->marker, *twin->device, *twin->control, new_client_request_id(), now);
+    switch (sub.result) {
+    case SubmitResult::Busy:
+        notify(twin->control->label + ": still waiting for the last request", now, kWarnColor);
+        return;
+    case SubmitResult::Refused:
+        notify(twin->control->label + ": " + sub.reason, now, kWarnColor);
+        return;
+    case SubmitResult::Retried:
+        notify("Retrying with the same request id", now, kWarnColor);
+        break;
+    case SubmitResult::Sent:
+        break;
+    }
+    controls_.drop_draft(twin->control->property);
+    selection_.hold(controls_.has_drafts());
     submit_requests(now);
 }
 
@@ -787,29 +868,32 @@ void Application::log_action_requested(const ApiRequest& request) {
                {"subject", options_.token_subject},
                {"device_id", inv.device_id},
                {"device_name", view.device ? view.device->name.value_or("") : ""},
-               {"action_id", inv.action_id},
-               {"action_instance_id", inv.action_instance_id},
+               {"operation", inv.withdraw() ? "withdraw" : "set"},
+               {"property", inv.property},
+               {"value", inv.value ? format_value(*inv.value, "") : ""},
                {"client_request_id", inv.client_request_id},
                {"site_id", inv.marker.site_id},
                {"family", inv.marker.family},
                {"tag_id", inv.marker.tag_id},
-               {"expected_device_version", inv.expected_device_version},
+               {"device_version", inv.device_version},
                {"requested_at", requested_at}});
     action_sent_at_[request.id] = std::move(requested_at);
 }
 
-void Application::sync_menu() {
+// Follows the open panel's twin; drafts go when the panel or the twin does
+// (spec 10.3), and their presence is the edit lock (spec 8.6).
+void Application::sync_controls() {
     const SelectionState& s = selection_.state();
-    if (!s.selected || !s.panel_open) {
-        menu_.reset();
-        return;
-    }
-    const DeviceView view = directory_.view(*s.selected);
+    const DeviceView view = s.selected && s.panel_open ? directory_.view(*s.selected) : DeviceView{};
     if (view.state != DeviceViewState::Live) {
-        menu_.reset();
-        return;
+        if (controls_.has_drafts()) {
+            log::info("selection", "drafts_discarded", {{"device_id", controls_.device_id().value_or("")}});
+        }
+        controls_.reset();
+    } else {
+        controls_.sync(*view.device);
     }
-    menu_.sync(view.device_id, view.device->actions);
+    selection_.hold(controls_.has_drafts());
 }
 
 // Keystone login results (D-107). Only the login's outcome and its
@@ -939,11 +1023,15 @@ void Application::render(TimePoint now) {
     in.tracks = tracker_.confirmed_tracks();
     in.selection = selection_.state();
     in.auth = directory_.auth();
-    in.highlighted_action = menu_.highlighted();
+    in.controls = &controls_;
     if (in.selection.selected) {
         const DeviceView view = directory_.view(*in.selection.selected);
         if (view.state == DeviceViewState::Live) {
-            in.invocation = actions_.view(view.device_id, now);
+            for (const DeviceControl& c : view.device->controls) {
+                if (auto w = writer_.view(view.device_id, c.property, now)) {
+                    in.writes.emplace(c.property, std::move(*w));
+                }
+            }
         }
     }
     in.server = health_.state(now, in.auth);

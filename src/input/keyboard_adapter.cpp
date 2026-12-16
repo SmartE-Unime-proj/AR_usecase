@@ -20,6 +20,16 @@ const char* to_string(InputAction action) {
         return "toggle_camera_feed";
     case InputAction::ExitApplication:
         return "exit_application";
+    case InputAction::IncreaseValue:
+        return "increase_value";
+    case InputAction::DecreaseValue:
+        return "decrease_value";
+    case InputAction::IncreaseValueLarge:
+        return "increase_value_large";
+    case InputAction::DecreaseValueLarge:
+        return "decrease_value_large";
+    case InputAction::Withdraw:
+        return "withdraw";
     }
     return "unknown";
 }
@@ -59,6 +69,15 @@ const char* to_string(CalibrationAction action) {
 namespace {
 
 std::optional<InputEvent> translate_hud(const KeyPress& p) {
+    // Holding Left/Right keeps stepping a draft (spec 9.2).
+    switch (p.key) {
+    case Key::Left:
+        return p.shift ? InputAction::DecreaseValueLarge : InputAction::DecreaseValue;
+    case Key::Right:
+        return p.shift ? InputAction::IncreaseValueLarge : InputAction::IncreaseValue;
+    default:
+        break;
+    }
     if (p.repeat) {
         // Auto-repeat would make Activate or Back fire unintentionally.
         return std::nullopt;
@@ -83,6 +102,8 @@ std::optional<InputEvent> translate_hud(const KeyPress& p) {
         return InputAction::EnterCalibration;
     case Key::V:
         return InputAction::ToggleCameraFeed;
+    case Key::Delete:
+        return InputAction::Withdraw;
     case Key::Q:
         return InputAction::ExitApplication;
     default:

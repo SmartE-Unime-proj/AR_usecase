@@ -1,5 +1,7 @@
 #include "app/scene_builder.hpp"
 
+#include "actions/controls.hpp"
+
 #include <doctest/doctest.h>
 
 #include <string>
@@ -35,9 +37,8 @@ Device laser_cutter() {
     d.version = 42;
     d.name = "Laser Cutter";
     d.status = {"available", Severity::Warning, "Hot"};
-    DeviceField temp{
-        "temperature", "Temperature", FieldType::Float, FieldValue{28.4}, "28.4 C", 0.0, 80.0, {}};
-    DeviceField bad{"pressure", "Pressure", FieldType::Integer, std::nullopt, "", {}, {}, "out of range"};
+    DeviceField temp{"temperature", "Temperature", FieldType::Float, FieldValue{28.4}, "28.4 C", {}, false};
+    DeviceField bad{"pressure", "Pressure", FieldType::Integer, std::nullopt, "", "out of range", false};
     d.fields = {temp, bad};
     d.updated_at = "2026-11-09T11:40:00Z";
     return d;
@@ -337,75 +338,223 @@ TEST_CASE("calibration keeps its dimmed preview regardless of the camera feed") 
 
 namespace {
 
-void add_actions(Device& d) {
-    d.actions = {
-        {"act-1", "test.start", "Start test", ActionKind::Command, true, std::nullopt, 42, {}},
-        {"act-2", "alarm.ack", "Acknowledge", ActionKind::Acknowledge, true, std::nullopt, 42, {}},
-        {"act-3", "power.off", "Power off", ActionKind::Command, false, "Running", 42, {}},
-    };
+DeviceControl make_control(std::string property, ControlRule rule, std::optional<FieldValue> reported,
+                           std::optional<FieldValue> desired = std::nullopt) {
+    DeviceControl c;
+    c.property = std::move(property);
+    c.label = control_label(c.property, rule.unit);
+    c.kind = control_kind(rule);
+    c.not_editable_reason = not_editable_reason(rule);
+    c.reported = std::move(reported);
+    c.desired = std::move(desired);
+    c.display = c.reported ? format_value(*c.reported, rule.unit) : "-";
+    c.rule = std::move(rule);
+    return c;
+}
+
+// A mill with a spindle (800-3000 rpm), a mode choice, coolant and a label.
+void add_controls(Device& d) {
+    ControlRule rpm;
+    rpm.type = FieldType::Integer;
+    rpm.minimum = 800;
+    rpm.maximum = 3000;
+    rpm.unit = "rpm";
+    rpm.description = "Spindle speed setpoint.";
+    ControlRule mode;
+    mode.type = FieldType::String;
+    mode.choices = {std::string("auto"), std::string("manual")};
+    ControlRule flag;
+    flag.type = FieldType::Boolean;
+    ControlRule text;
+    text.type = FieldType::String;
+    d.can_write = true;
+    d.controls = {make_control("spindle_speed_setpoint_rpm", rpm, std::int64_t{1500}),
+                  make_control("mode", mode, std::string("auto")), make_control("coolant_on", flag, true),
+                  make_control("label", text, std::string("A1"))};
 }
 
 } // namespace
 
-TEST_CASE("a live panel lists the actions with the highlight and kinds") {
+TEST_CASE("a live panel lists the controls with the highlight and a hint line (spec 10.1)") {
     Fixture f;
-    add_actions(f.device);
+    add_controls(f.device);
     f.live();
-    f.in.highlighted_action = 1;
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    f.in.controls = &panel_state;
     const ScenePanel panel = required(f.build().panel);
-    REQUIRE(panel.actions.size() == 3);
-    CHECK(panel.actions[0].label == "Start test");
-    CHECK(panel.actions[0].command);
-    CHECK_FALSE(panel.actions[0].highlighted);
-    CHECK(panel.actions[1].highlighted);
-    CHECK_FALSE(panel.actions[1].command);
-    CHECK(panel.actions[1].enabled);
-    CHECK(panel.actions[1].detail.empty());
-    CHECK_FALSE(panel.actions[2].enabled);
-    CHECK(panel.actions[2].detail == "Running");
-    CHECK(panel.footer.find("Enter") != std::string::npos);
+    REQUIRE(panel.controls.size() == 4);
+    CHECK(panel.controls[0].label == "Spindle speed setpoint");
+    CHECK(panel.controls[0].value == "1500 rpm");
+    CHECK(panel.controls[0].highlighted);
+    CHECK(panel.controls[0].editable);
+    CHECK_FALSE(panel.controls[0].draft);
+    CHECK_FALSE(panel.controls[1].highlighted);
+    CHECK_FALSE(panel.controls[3].editable); // Text input is not supported.
+    CHECK(panel.hint == "Spindle speed setpoint. 800-3000 rpm, step 50");
+    CHECK(panel.controls_note.empty());
+    CHECK(panel.controls_position.empty()); // No scrolling with four rows.
+    CHECK_FALSE(panel.more_above);
+    CHECK_FALSE(panel.more_below);
+    CHECK(panel.footer.find("Left/Right") != std::string::npos);
+    CHECK(panel.footer.find("Esc") != std::string::npos);
 }
 
-TEST_CASE("a panel without actions has no menu hint") {
+TEST_CASE("hint lines per control kind") {
+    Fixture f;
+    add_controls(f.device);
+    f.live();
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    f.in.controls = &panel_state;
+    panel_state.next();
+    CHECK(required(f.build().panel).hint == "auto / manual");
+    panel_state.next();
+    CHECK(required(f.build().panel).hint == "Yes / No");
+    panel_state.next();
+    CHECK(required(f.build().panel).hint == "Text input not supported");
+}
+
+TEST_CASE("drafts are shown on their rows in a distinct style, wherever the highlight is") {
+    Fixture f;
+    add_controls(f.device);
+    f.live();
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    panel_state.adjust(f.device, +1, false); // spindle 1550
+    panel_state.next();
+    f.in.controls = &panel_state;
+    const ScenePanel panel = required(f.build().panel);
+    CHECK(panel.controls[0].draft);
+    CHECK(panel.controls[0].value == "[1550 rpm]");
+    CHECK_FALSE(panel.controls[0].highlighted);
+    CHECK(panel.controls[1].highlighted);
+    CHECK_FALSE(panel.controls[1].draft);
+}
+
+TEST_CASE("a draft on the highlighted row shows the current value in the hint") {
+    Fixture f;
+    add_controls(f.device);
+    f.device.controls[0].display = "1500 -> 1800 rpm";
+    f.device.controls[0].desired = std::int64_t{1800};
+    f.live();
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    panel_state.adjust(f.device, +1, false); // 1850, from the desired value
+    f.in.controls = &panel_state;
+    const ScenePanel panel = required(f.build().panel);
+    CHECK(panel.controls[0].value == "[1850 rpm]");
+    CHECK(panel.hint == "Now 1500 -> 1800 rpm. Enter: send");
+}
+
+TEST_CASE("a read-only twin shows its controls, not editable, with a note") {
+    Fixture f;
+    add_controls(f.device);
+    f.device.can_write = false;
+    f.live();
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    f.in.controls = &panel_state;
+    const ScenePanel panel = required(f.build().panel);
+    CHECK(panel.controls_note == "Read-only");
+    for (const SceneControl& c : panel.controls) {
+        CHECK_FALSE(c.editable);
+    }
+    CHECK(panel.footer.find("Left/Right") == std::string::npos);
+}
+
+TEST_CASE("six rows are visible; marks and a position show the rest") {
+    Fixture f;
+    ControlRule flag;
+    flag.type = FieldType::Boolean;
+    f.device.can_write = true;
+    for (int i = 0; i < 9; ++i) {
+        f.device.controls.push_back(make_control("p" + std::to_string(i), flag, false));
+    }
+    f.live();
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    f.in.controls = &panel_state;
+    ScenePanel panel = required(f.build().panel);
+    REQUIRE(panel.controls.size() == ControlPanel::kVisibleRows);
+    CHECK_FALSE(panel.more_above);
+    CHECK(panel.more_below);
+    CHECK(panel.controls_position == "1/9");
+    for (int i = 0; i < 7; ++i) {
+        panel_state.next();
+    }
+    panel = required(f.build().panel);
+    CHECK(panel.controls_position == "8/9");
+    CHECK(panel.more_above);
+    CHECK(panel.more_below);
+    CHECK(panel.controls[0].label == "P2");
+    CHECK(panel.controls[5].highlighted);
+}
+
+TEST_CASE("the write state is shown on its control row") {
+    Fixture f;
+    add_controls(f.device);
+    f.live();
+    ControlPanel panel_state;
+    panel_state.sync(f.device);
+    f.in.controls = &panel_state;
+    f.in.writes["mode"] = WriteView{WriteState::Pending, false, std::nullopt, "", false};
+    f.in.writes["coolant_on"] = WriteView{WriteState::Unknown, false, std::nullopt, "", true};
+    ScenePanel panel = required(f.build().panel);
+    CHECK(panel.controls[0].detail.empty());
+    CHECK(panel.controls[1].detail == "Sending...");
+    CHECK(panel.controls[2].detail == "Unknown outcome - Enter to retry");
+    CHECK_FALSE(same_rgb(panel.controls[1].detail_color, panel.controls[2].detail_color));
+}
+
+TEST_CASE("a panel without controls has no control hints") {
     Fixture f;
     f.live();
     const ScenePanel panel = required(f.build().panel);
-    CHECK(panel.actions.empty());
+    CHECK(panel.controls.empty());
+    CHECK(panel.hint.empty());
     CHECK(panel.footer.find("Enter") == std::string::npos);
 }
 
-TEST_CASE("the invocation state is shown on its action row") {
+TEST_CASE("unavailable panels show no controls") {
     Fixture f;
-    add_actions(f.device);
-    f.live();
-    f.in.highlighted_action = 0;
-
-    f.in.invocation = InvocationView{InvocationState::Pending, "act-1", std::nullopt, "", false};
-    ScenePanel panel = required(f.build().panel);
-    CHECK(panel.actions[0].detail == "Sending...");
-    CHECK(panel.actions[1].detail.empty());
-
-    f.in.invocation =
-        InvocationView{InvocationState::Succeeded, "act-2", ActionResultKind::Accepted, "Starting", false};
-    panel = required(f.build().panel);
-    CHECK(panel.actions[0].detail.empty());
-    CHECK(panel.actions[1].detail == "Accepted: Starting");
-
-    // A newer invocation result replaces the disabled reason.
-    f.in.invocation = InvocationView{InvocationState::Failed, "act-3", std::nullopt, "Disabled", false};
-    panel = required(f.build().panel);
-    CHECK(panel.actions[2].detail == "Failed: Disabled");
-
-    f.in.invocation = InvocationView{InvocationState::Unknown, "act-1", std::nullopt, "", true};
-    panel = required(f.build().panel);
-    CHECK(panel.actions[0].detail == "Unknown outcome - Enter to retry");
-    CHECK_FALSE(same_rgb(panel.actions[0].detail_color, panel.actions[1].detail_color));
+    add_controls(f.device);
+    f.view({DeviceViewState::Unavailable, nullptr, "device-91", "Device not found", false});
+    ControlPanel panel_state;
+    f.in.controls = &panel_state;
+    CHECK(required(f.build().panel).controls.empty());
 }
 
-TEST_CASE("unavailable panels show no actions") {
+TEST_CASE("sensors: alarms are flagged, two columns past eight, and a +N more line (D-119)") {
     Fixture f;
-    add_actions(f.device);
-    f.view({DeviceViewState::Unavailable, nullptr, "device-91", "Device not found", false});
-    f.in.highlighted_action = 0;
-    CHECK(required(f.build().panel).actions.empty());
+    f.device.fields.clear();
+    DeviceField alarm{"alarm_code", "Alarm code", FieldType::String, FieldValue{std::string("TWF")}, "TWF",
+                      {},           true};
+    f.device.fields.push_back(alarm);
+    for (int i = 0; i < 8; ++i) {
+        f.device.fields.push_back(
+            {"s" + std::to_string(i), "S", FieldType::Integer, FieldValue{std::int64_t{i}}, "1", {}, false});
+    }
+    f.device.hidden_fields = 11;
+    f.live();
+    ScenePanel panel = required(f.build().panel);
+    REQUIRE(panel.fields.size() == 9);
+    CHECK(panel.fields[0].alarm);
+    CHECK_FALSE(panel.fields[1].alarm);
+    CHECK(panel.two_columns);
+    CHECK(panel.more_fields == "+11 more");
+
+    f.device.fields.resize(8);
+    f.device.hidden_fields = 0;
+    panel = required(f.build().panel);
+    CHECK_FALSE(panel.two_columns);
+    CHECK(panel.more_fields.empty());
+}
+
+TEST_CASE("the selected ring shows the edit lock (spec 8.6)") {
+    Fixture f;
+    f.live();
+    CHECK_FALSE(f.build().rings[0].locked);
+    f.in.selection.locked = true;
+    CHECK(f.build().rings[0].locked);
 }

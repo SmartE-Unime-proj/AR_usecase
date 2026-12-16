@@ -754,8 +754,8 @@ the twin's `allowed` object, in the service's order.
 
 The number step is `(max - min) / 50` rounded to the nearest of 1, 2 or 5
 times a power of ten; for an integer it is at least 1 and whole. The `Large`
-variants step ten times as far. Number drafts are rounded to the step's
-precision.
+variants step ten times as far. A step smaller than 1 rounds the draft to its
+decimal places, so repeated steps do not accumulate floating-point noise.
 
 A twin whose token cannot write (`can_write: false`) shows its controls with
 a "Read-only" note; nothing can be edited.

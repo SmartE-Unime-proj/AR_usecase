@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- S4T action presets (`network.s4t_actions`): twins now offer every property
+  in their allowlist as a control (D-117). A configuration that still has the
+  key fails at startup: delete it.
 - The original `btxr` device-service protocol (`docs/api.md`) and its
   bearer-token authentication (`BEASTTAGXR_TOKEN`), together with
   `scripts/mock-service.bb --flavor btxr` and
@@ -34,6 +37,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has since been removed (D-116).
 
 ### Added
+
+- Controls built from each twin's `allowed` rules, replacing the action menu
+  (spec 10, D-117): Left/Right pick a value (Shift: ten steps), Enter sends
+  it, Delete withdraws the desired value, Escape closes the panel and discards
+  picked values. Toggles flip, choices cycle, numbers step by a fiftieth of
+  their range. Up to six controls are visible and the list scrolls; the
+  highlighted one has a hint line with its description and range. Unsent
+  values are shown in brackets in their own colour.
+- While a picked value is unsent, the selection stays on its tag and the
+  ring shows a padlock (spec 8.6, D-118).
+- Sensor fields leave out the controls, put alarms and invalid values first
+  in the warning colour, use two columns past eight fields, and summarize
+  more than 24 as "+N more" (D-119).
+- Mock twin "machining-cell" (tag 9) with eleven controls and 30 sensors in
+  alarm; cnc-mill-01 reports the full `cnc_mill` telemetry.
 
 - S4T clear presets: `{"clear": "<property>"}` withdraws a desired value with
   `DELETE /twin/{uuid}/desired/{property}` (D-111).

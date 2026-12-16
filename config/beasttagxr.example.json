@@ -61,7 +61,6 @@
       "project_domain": "Default",
       "relogin_margin_s": 60
     },
-    "s4t_actions": {},
     "s4t_markers": {},
     "s4t_short_id_lookup": false,
     "s4t_poll_interval_ms": 2000,

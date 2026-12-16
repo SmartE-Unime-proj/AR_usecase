@@ -32,27 +32,6 @@
       }
     },
     "s4t_short_id_lookup": true,
-    "s4t_poll_interval_ms": 2000,
-    "s4t_actions": {
-      "cnc_mill": [
-        { "action_id": "coolant.off", "label": "Coolant off", "set": { "coolant_on": false } },
-        { "action_id": "spindle.slow", "label": "Spindle 900 rpm", "set": { "spindle_speed_setpoint_rpm": 900 } },
-        { "action_id": "mode.manual", "label": "Manual mode", "set": { "mode": "manual" } },
-        { "action_id": "spindle.withdraw", "label": "Withdraw speed", "clear": "spindle_speed_setpoint_rpm" }
-      ],
-      "printer": [
-        { "action_id": "fan.off", "label": "Fan off", "set": { "fan_on": false } },
-        { "action_id": "nozzle.cool", "label": "Cool nozzle", "set": { "nozzle_temp_c": 0 } },
-        { "action_id": "nozzle.hot", "label": "Nozzle 300 C", "set": { "nozzle_temp_c": 300 } },
-        { "action_id": "fan.withdraw", "label": "Withdraw fan", "clear": "fan_on" }
-      ],
-      "compressor": [
-        { "action_id": "pressure.low", "label": "Pressure 6 bar", "set": { "pressure_bar": 6.0 } },
-        { "action_id": "stop", "label": "Stop", "kind": "command", "set": { "running": false } }
-      ],
-      "notice_board": [
-        { "action_id": "message.clear", "label": "Clear message", "set": { "message": "" } }
-      ]
-    }
+    "s4t_poll_interval_ms": 2000
   }
 }

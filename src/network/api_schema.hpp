@@ -14,10 +14,9 @@ namespace btxr {
 inline constexpr std::size_t kMaxDeviceName = 80;
 inline constexpr std::size_t kMaxFieldLabel = 40;
 inline constexpr std::size_t kMaxFormattedValue = 40;
-inline constexpr std::size_t kMaxFields = 16;
-inline constexpr std::size_t kMaxActions = 4;
-inline constexpr std::size_t kMaxActionLabel = 48;
-inline constexpr std::size_t kMaxDisabledReason = 80;
+inline constexpr std::size_t kMaxFieldsRead = 64;  // Sensors read from `reported`.
+inline constexpr std::size_t kMaxFieldsShown = 24; // The rest is "+N more" (D-119).
+inline constexpr std::size_t kMaxControls = 32;
 inline constexpr std::size_t kMaxErrorMessage = 256;
 inline constexpr std::size_t kMaxResponseBytes = 65536;
 
@@ -29,8 +28,5 @@ std::string truncate_code_points(std::string s, std::size_t max);
 bool is_rfc3339(std::string_view s);
 // Shortest readable form of a number for the HUD ("%.6g").
 std::string format_number(double v);
-
-// action_id: [a-z][a-z0-9_.-]{0,63}.
-bool is_valid_code(std::string_view code);
 
 } // namespace btxr

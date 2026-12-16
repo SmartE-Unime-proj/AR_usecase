@@ -1,5 +1,6 @@
 #include "network/s4t_schema.hpp"
 
+#include "actions/controls.hpp"
 #include "network/api_schema.hpp"
 
 #include <nlohmann/json.hpp>
@@ -8,6 +9,8 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <set>
 
 namespace btxr {
 namespace {
@@ -20,6 +23,8 @@ struct SchemaError {
 };
 
 constexpr std::size_t kMaxUnit = 12;
+constexpr std::size_t kMaxDescription = 120;
+constexpr std::size_t kMaxChoices = 32;
 
 json parse_object(std::string_view body) {
     json doc = json::parse(body, nullptr, /*allow_exceptions=*/false);
@@ -162,97 +167,142 @@ FieldType type_of(const FieldValue& v) {
     }
 }
 
-std::string display(const FieldValue& v) {
-    if (const bool* b = std::get_if<bool>(&v)) {
-        return *b ? "Yes" : "No";
-    }
-    if (const auto* i = std::get_if<std::int64_t>(&v)) {
-        return std::to_string(*i);
-    }
-    if (const double* d = std::get_if<double>(&v)) {
-        return format_number(*d);
-    }
-    return std::get<std::string>(v);
-}
-
 std::string display(const json& v) {
     auto value = to_value(v);
-    return value ? display(*value) : "?";
+    return value ? format_value(*value, "") : "?";
 }
 
-std::optional<double> as_number(const FieldValue& v) {
-    if (const auto* i = std::get_if<std::int64_t>(&v)) {
-        return static_cast<double>(*i);
-    }
-    if (const double* d = std::get_if<double>(&v)) {
-        return *d;
-    }
-    return std::nullopt;
-}
-
-json to_json(const FieldValue& v) {
-    return std::visit([](const auto& x) { return json(x); }, v);
-}
-
-std::size_t code_points(std::string_view s) {
-    std::size_t n = 0;
-    for (const char c : s) {
-        // Count every byte except UTF-8 continuation bytes (10xxxxxx).
-        const auto byte = static_cast<unsigned>(static_cast<unsigned char>(c));
-        n += (byte & 0xC0U) != 0x80U ? 1 : 0;
-    }
-    return n;
-}
-
-// Strings without a max_length are capped at 256 (docs/api-s4t.md 6).
-constexpr std::int64_t kDefaultMaxLength = 256;
-
-std::optional<double> rule_number(const json* rule, const char* key) {
-    if (!rule) {
+// An `allowed` rule, or nothing when it is not an object or its type is
+// unknown (the property is then not offered as a control).
+std::optional<ControlRule> parse_rule(const json& rule) {
+    if (!rule.is_object()) {
         return std::nullopt;
     }
-    const json* v = optional(*rule, key);
-    return v && v->is_number() ? std::optional(v->get<double>()) : std::nullopt;
+    const json* type = optional(rule, "type");
+    if (!type || !type->is_string()) {
+        return std::nullopt;
+    }
+    ControlRule r;
+    const std::string t = type->get<std::string>();
+    if (t == "boolean") {
+        r.type = FieldType::Boolean;
+    } else if (t == "integer") {
+        r.type = FieldType::Integer;
+    } else if (t == "number") {
+        r.type = FieldType::Float;
+    } else if (t == "string") {
+        r.type = FieldType::String;
+    } else {
+        return std::nullopt;
+    }
+    auto number = [&](const char* key) -> std::optional<double> {
+        const json* v = optional(rule, key);
+        return v && v->is_number() && std::isfinite(v->get<double>()) ? std::optional(v->get<double>())
+                                                                      : std::nullopt;
+    };
+    r.minimum = number("min");
+    r.maximum = number("max");
+    if (const json* choices = optional(rule, "enum"); choices && choices->is_array()) {
+        for (const json& c : *choices) {
+            if (auto v = to_value(c); v && r.choices.size() < kMaxChoices) {
+                r.choices.push_back(std::move(*v));
+            }
+        }
+    }
+    if (const json* limit = optional(rule, "max_length"); limit && limit->is_number_integer()) {
+        r.max_length = limit->get<std::int64_t>();
+    }
+    if (const json* u = optional(rule, "unit"); u && u->is_string()) {
+        r.unit = truncate_code_points(u->get<std::string>(), kMaxUnit);
+    }
+    if (const json* d = optional(rule, "description"); d && d->is_string()) {
+        r.description = truncate_code_points(d->get<std::string>(), kMaxDescription);
+    }
+    return r;
 }
 
-// Why `value` does not satisfy the allowlist `rule`, or nothing.
-std::optional<std::string> rule_problem(const json& rule, const FieldValue& value) {
-    const json* type = optional(rule, "type");
-    const std::string t = type && type->is_string() ? type->get<std::string>() : "";
-    const bool ok = (t == "boolean" && std::holds_alternative<bool>(value)) ||
-                    (t == "integer" && std::holds_alternative<std::int64_t>(value)) ||
-                    (t == "number" && as_number(value)) ||
-                    (t == "string" && std::holds_alternative<std::string>(value));
-    if (!ok) {
-        return "Wrong type";
+PropertyState property_state(const std::map<std::string, std::string>& states, const std::string& property) {
+    auto it = states.find(property);
+    if (it == states.end()) {
+        return PropertyState::NoneDesired;
     }
-    if (auto n = as_number(value)) {
-        auto lo = rule_number(&rule, "min");
-        auto hi = rule_number(&rule, "max");
-        if ((lo && *n < *lo) || (hi && *n > *hi)) {
-            return "Out of range";
+    if (it->second == "converged") {
+        return PropertyState::Converged;
+    }
+    if (it->second == "pending") {
+        return PropertyState::Pending;
+    }
+    if (it->second == "unconfirmed") {
+        return PropertyState::Unconfirmed;
+    }
+    return PropertyState::Unknown;
+}
+
+// Whether a desired value is still on its way: by the property's state, or
+// without one by comparing it with the reported value.
+bool not_converged(PropertyState state, const json* reported, const json* desired) {
+    if (!desired) {
+        return false;
+    }
+    if (state == PropertyState::NoneDesired) {
+        return !reported || *reported != *desired;
+    }
+    return state != PropertyState::Converged;
+}
+
+DeviceControl make_control(const std::string& property, ControlRule rule, const json* reported,
+                           const json* desired, PropertyState state) {
+    DeviceControl c;
+    c.property = property;
+    c.label = control_label(property, rule.unit);
+    c.kind = control_kind(rule);
+    c.not_editable_reason = not_editable_reason(rule);
+    c.state = state;
+    if (reported) {
+        c.reported = to_value(*reported);
+        if (!c.reported) {
+            c.invalid_reason = "Unsupported value";
+        } else if (auto problem = value_problem(rule, *c.reported)) {
+            c.invalid_reason = *problem;
         }
     }
-    if (const json* choices = optional(rule, "enum"); choices && choices->is_array()) {
-        const json v = to_json(value);
-        bool listed = false;
-        for (const json& c : *choices) {
-            // A boolean never equals a number.
-            listed = listed || (c.is_boolean() == v.is_boolean() && c == v);
-        }
-        if (!listed) {
-            return "Not an allowed value";
-        }
+    if (desired) {
+        c.desired = to_value(*desired);
     }
-    if (const auto* s = std::get_if<std::string>(&value)) {
-        const json* limit = optional(rule, "max_length");
-        const std::int64_t max =
-            limit && limit->is_number_integer() ? limit->get<std::int64_t>() : kDefaultMaxLength;
-        if (static_cast<std::int64_t>(code_points(*s)) > max) {
-            return "Too long";
-        }
+    std::string text = c.reported ? format_value(*c.reported, "") : reported ? "?" : "-";
+    if (c.desired && not_converged(state, reported, desired)) {
+        text += " -> " + format_value(*c.desired, "");
     }
-    return std::nullopt;
+    if (!rule.unit.empty()) {
+        text += " " + rule.unit;
+    }
+    c.display = truncate_code_points(std::move(text), kMaxFormattedValue);
+    c.rule = std::move(rule);
+    return c;
+}
+
+DeviceField make_field(const std::string& id, const json* reported, const json* desired, bool differs) {
+    DeviceField f;
+    f.id = id;
+    f.label = humanize(id);
+    std::string text;
+    if (reported) {
+        f.value = to_value(*reported);
+        if (!f.value) {
+            f.invalid_reason = "Unsupported value";
+        } else {
+            f.type = type_of(*f.value);
+            f.alarm = is_alarm(id, *f.value);
+            text = format_value(*f.value, "");
+        }
+    } else {
+        text = "-";
+    }
+    if (desired && differs) {
+        text += " -> " + display(*desired);
+    }
+    f.display = truncate_code_points(std::move(text), kMaxFormattedValue);
+    return f;
 }
 
 struct TwinState {
@@ -292,91 +342,7 @@ TwinState twin_state(const json* properties) {
     return t;
 }
 
-DeviceField make_field(const std::string& id, const json* reported, const json* desired, const json* rule,
-                       bool differs) {
-    DeviceField f;
-    f.id = id;
-    f.label = humanize(id);
-    f.minimum = rule_number(rule, "min");
-    f.maximum = rule_number(rule, "max");
-    std::string unit;
-    if (const json* u = rule ? optional(*rule, "unit") : nullptr; u && u->is_string()) {
-        unit = truncate_code_points(u->get<std::string>(), kMaxUnit);
-    }
-
-    std::string text;
-    if (reported) {
-        f.value = to_value(*reported);
-        if (!f.value) {
-            f.invalid_reason = "Unsupported value";
-        } else {
-            f.type = type_of(*f.value);
-            text = display(*f.value);
-            auto n = as_number(*f.value);
-            if (n && ((f.minimum && *n < *f.minimum) || (f.maximum && *n > *f.maximum))) {
-                f.invalid_reason = "Out of range";
-            }
-        }
-    } else {
-        text = "-";
-    }
-    if (desired && differs) {
-        text += " -> " + display(*desired);
-    }
-    if (!unit.empty()) {
-        text += " " + unit;
-    }
-    f.display = truncate_code_points(std::move(text), kMaxFormattedValue);
-    return f;
-}
-
-std::vector<DeviceAction> make_actions(const std::vector<S4tActionPreset>& presets, const json* allowed,
-                                       const json* desired, bool can_write, std::int64_t revision) {
-    std::vector<DeviceAction> actions;
-    for (const auto& p : presets) {
-        DeviceAction a;
-        a.action_instance_id = p.action_id;
-        a.action_id = p.action_id;
-        a.label = p.label;
-        a.kind = p.kind;
-        a.expected_device_version = revision;
-        a.enabled = true;
-        if (p.clear) {
-            a.clear_property = p.clear;
-        } else {
-            a.payload = serialize_desired(p.set);
-        }
-        if (!can_write) {
-            a.enabled = false;
-            a.disabled_reason = "Read-only twin";
-        } else if (p.clear) {
-            // Any property can be withdrawn, on the allowlist or not.
-            if (!desired || !desired->contains(*p.clear)) {
-                a.enabled = false;
-                a.disabled_reason = "Nothing to withdraw";
-            }
-        } else {
-            for (const auto& [property, value] : p.set) {
-                const json* rule = allowed ? optional(*allowed, property.c_str()) : nullptr;
-                if (!rule || !rule->is_object()) {
-                    a.disabled_reason = "Not allowed: " + property;
-                } else if (auto problem = rule_problem(*rule, value)) {
-                    a.disabled_reason = *problem + ": " + property;
-                }
-                if (a.disabled_reason) {
-                    a.enabled = false;
-                    a.disabled_reason =
-                        truncate_code_points(std::move(*a.disabled_reason), kMaxDisabledReason);
-                    break;
-                }
-            }
-        }
-        actions.push_back(std::move(a));
-    }
-    return actions;
-}
-
-Device twin_device(const json& doc, std::string_view requested_uuid, const S4tActionProfiles& presets) {
+Device twin_device(const json& doc, std::string_view requested_uuid) {
     const std::string uuid = required_string(doc, "uuid", "twin");
     if (uuid != requested_uuid) {
         throw SchemaError{"twin.uuid does not match the request"};
@@ -392,6 +358,7 @@ Device twin_device(const json& doc, std::string_view requested_uuid, const S4tAc
     // Nullable: a twin without a revision yet counts as revision 0.
     d.version = optional_integer(doc, "revision", "twin", 0).value_or(0);
     optional_string(doc, "board_type", "twin");
+    optional_string(doc, "profile", "twin");
     if (const json* t = optional(doc, "confirm_timeout"); t && !t->is_number()) {
         throw SchemaError{"twin.confirm_timeout must be a number"};
     }
@@ -403,22 +370,44 @@ Device twin_device(const json& doc, std::string_view requested_uuid, const S4tAc
     const json* properties = optional_of(doc, "properties", "twin", json::value_t::array, "an array");
     const json* allowed = optional_of(doc, "allowed", "twin", json::value_t::object, "an object");
     const json* can_write = optional_of(doc, "can_write", "twin", json::value_t::boolean, "a boolean");
-    const auto profile = optional_string(doc, "profile", "twin");
+    d.can_write = can_write && can_write->get<bool>();
 
     TwinState state = twin_state(properties);
     d.status = state.status;
     d.converging = state.converging;
 
+    auto value_in = [](const json* object, const std::string& key) {
+        return object ? optional(*object, key.c_str()) : nullptr;
+    };
+
+    // Controls: one per usable allowed rule, in the allowlist's order (D-117).
+    std::set<std::string, std::less<>> controlled;
+    if (allowed) {
+        for (const auto& [property, rule_json] : allowed->items()) {
+            if (d.controls.size() >= kMaxControls) {
+                break;
+            }
+            auto rule = is_s4t_property_name(property) ? parse_rule(rule_json) : std::nullopt;
+            if (!rule) {
+                continue;
+            }
+            controlled.insert(property);
+            d.controls.push_back(make_control(property, std::move(*rule), value_in(reported, property),
+                                              value_in(desired, property),
+                                              property_state(state.property_state, property)));
+        }
+    }
+
+    // Sensors: reported values that are not controls, then desired-only
+    // keys; alarms and invalid values first (D-119).
+    std::vector<DeviceField> sensors;
     auto add = [&](const std::string& id, const json* rep) {
-        if (d.fields.size() >= kMaxFields || !is_s4t_property_name(id)) {
+        if (sensors.size() >= kMaxFieldsRead || !is_s4t_property_name(id) || controlled.contains(id)) {
             return;
         }
-        const json* want = desired ? optional(*desired, id.c_str()) : nullptr;
-        auto s = state.property_state.find(id);
-        const bool differs =
-            want && (s == state.property_state.end() ? !rep || *rep != *want : s->second != "converged");
-        const json* rule = allowed ? optional(*allowed, id.c_str()) : nullptr;
-        d.fields.push_back(make_field(id, rep, want, rule && rule->is_object() ? rule : nullptr, differs));
+        const json* want = value_in(desired, id);
+        const bool differs = not_converged(property_state(state.property_state, id), rep, want);
+        sensors.push_back(make_field(id, rep, want, differs));
     };
     if (reported) {
         for (const auto& [id, value] : reported->items()) {
@@ -432,13 +421,12 @@ Device twin_device(const json& doc, std::string_view requested_uuid, const S4tAc
             }
         }
     }
-
-    if (profile) {
-        if (auto it = presets.find(*profile); it != presets.end()) {
-            d.actions =
-                make_actions(it->second, allowed, desired, can_write && can_write->get<bool>(), d.version);
-        }
+    std::ranges::stable_partition(sensors, [](const DeviceField& f) { return f.alarm || !f.valid(); });
+    if (sensors.size() > kMaxFieldsShown) {
+        d.hidden_fields = sensors.size() - kMaxFieldsShown;
+        sensors.resize(kMaxFieldsShown);
     }
+    d.fields = std::move(sensors);
     return d;
 }
 
@@ -457,9 +445,9 @@ ActionResult write_result(const json& doc, const ActionInvocation& requested, Ac
     ActionResult r;
     r.client_request_id = requested.client_request_id;
     r.device_id = requested.device_id;
-    r.action_id = requested.action_id;
+    r.property = requested.property;
     r.result = kind;
-    r.device_version = requested.expected_device_version;
+    r.device_version = requested.device_version;
     r.status_code = code;
     r.status_label = label;
     r.correlation_id = truncate_code_points(required_string(doc, "correlation_id", "write"), 128);
@@ -593,9 +581,8 @@ std::expected<MarkerBinding, std::string> parse_s4t_short_id(std::string_view bo
     });
 }
 
-std::expected<Device, std::string> parse_twin_status(std::string_view body, std::string_view requested_uuid,
-                                                     const S4tActionProfiles& presets) {
-    return guarded([&] { return twin_device(parse_object(body), requested_uuid, presets); });
+std::expected<Device, std::string> parse_twin_status(std::string_view body, std::string_view requested_uuid) {
+    return guarded([&] { return twin_device(parse_object(body), requested_uuid); });
 }
 
 std::expected<ServiceHealth, std::string> parse_s4t_health(std::string_view body) {
@@ -666,7 +653,7 @@ std::expected<ActionResult, std::string> parse_clear_result(std::string_view bod
                                                             const ActionInvocation& requested) {
     return guarded([&] {
         const json doc = write_answer(body, "clear");
-        if (required_string(doc, "property", "clear") != requested.clear_property.value_or("")) {
+        if (required_string(doc, "property", "clear") != requested.property) {
             throw SchemaError{"clear.property does not match the request"};
         }
         return write_result(doc, requested, ActionResultKind::Completed, "withdrawn", "Withdrawn");

@@ -31,12 +31,3 @@ TEST_CASE("numbers are formatted compactly") {
     CHECK(format_number(1500.0) == "1500");
     CHECK(format_number(-0.5) == "-0.5");
 }
-
-TEST_CASE("action ids") {
-    CHECK(is_valid_code("test.start"));
-    CHECK(is_valid_code("a"));
-    CHECK_FALSE(is_valid_code("Test"));
-    CHECK_FALSE(is_valid_code("1abc"));
-    CHECK_FALSE(is_valid_code(""));
-    CHECK_FALSE(is_valid_code("a" + std::string(64, 'b')));
-}

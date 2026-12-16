@@ -177,3 +177,46 @@ TEST_CASE("closing the panel restarts dwell") {
     h.step({cand(1, 0.1)}, 400ms);
     CHECK(h.s().dwell_progress == doctest::Approx(0.4));
 }
+
+TEST_CASE("the edit lock keeps the selection while drafts exist (spec 8.6)") {
+    Harness h;
+    h.step({cand(1, 0.2), cand(2, 0.5)});
+    h.step({cand(1, 0.2), cand(2, 0.5)}, 1000ms);
+    REQUIRE(h.s().panel_open);
+    h.ctl.hold(true);
+    CHECK(h.s().locked);
+
+    // A much closer challenger for far longer than the switch delay.
+    for (int i = 0; i < 30; ++i) {
+        auto e = h.step({cand(1, 0.2), cand(2, 0.01)});
+        CHECK_FALSE(e.selection_changed);
+        CHECK_FALSE(h.s().challenger);
+    }
+    CHECK(h.s().selected == id(1));
+    CHECK(h.s().panel_open);
+
+    // Releasing the lock lets hysteresis run again, from the start.
+    h.ctl.hold(false);
+    CHECK_FALSE(h.s().locked);
+    h.step({cand(1, 0.2), cand(2, 0.01)});
+    CHECK(h.s().selected == id(1));
+    h.step({cand(1, 0.2), cand(2, 0.01)}, 1000ms);
+    CHECK(h.s().selected == id(2));
+}
+
+TEST_CASE("the edit lock ends when the lost grace period expires") {
+    Harness h;
+    h.step({cand(1, 0.2), cand(2, 0.5)});
+    h.ctl.hold(true);
+    h.step({cand(1, 0.2, false), cand(2, 0.01)});
+    CHECK(h.s().locked);
+    CHECK(h.s().selected == id(1));
+    auto e = h.step({cand(2, 0.01)}); // The tracker dropped marker 1.
+    CHECK(e.cleared);
+    CHECK(h.s().selected == id(2));
+    CHECK_FALSE(h.s().locked);
+    // Without a selection there is nothing to lock.
+    SelectionController empty{SelectionConfig{}};
+    empty.hold(true);
+    CHECK_FALSE(empty.state().locked);
+}

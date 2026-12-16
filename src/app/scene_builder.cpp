@@ -1,5 +1,8 @@
 #include "app/scene_builder.hpp"
 
+#include "actions/controls.hpp"
+#include "network/api_schema.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -57,6 +60,8 @@ constexpr Color kErrorColor{1.0f, 0.35f, 0.30f, 1.0f};
 constexpr Color kOkColor{0.30f, 0.85f, 0.40f, 1.0f};
 constexpr Color kDimColor{0.70f, 0.70f, 0.72f, 1.0f};
 constexpr double kStalledIntensity = 0.35;
+// More fields than this are laid out in two columns (D-119).
+constexpr std::size_t kSingleColumnFields = 8;
 
 // Opacity between 35 % and 100 %, once per `period_s`, peaking at t = 0.
 double pulse(double time_s, double period_s) {
@@ -129,37 +134,102 @@ std::string identity_line(const MarkerId& id, const DeviceView& v) {
     return s;
 }
 
-Color invocation_color(InvocationState state) {
+Color write_color(WriteState state) {
     switch (state) {
-    case InvocationState::Pending:
+    case WriteState::Pending:
         break;
-    case InvocationState::Succeeded:
+    case WriteState::Succeeded:
         return kOkColor;
-    case InvocationState::Failed:
+    case WriteState::Failed:
         return kErrorColor;
-    case InvocationState::Unknown:
+    case WriteState::Unknown:
         return kWarnColor;
     }
     return kDimColor;
 }
 
-// The latest invocation result on a row takes precedence over its disabled
-// reason: it is the more recent information.
-std::vector<SceneAction> action_rows(const Device& d, const SceneInputs& in) {
-    std::vector<SceneAction> rows;
-    for (std::size_t i = 0; i < d.actions.size(); ++i) {
-        const DeviceAction& a = d.actions[i];
-        SceneAction row{a.label,  a.kind == ActionKind::Command, a.enabled, in.highlighted_action == i, "",
-                        kDimColor};
-        if (in.invocation && in.invocation->action_instance_id == a.action_instance_id) {
-            row.detail = in.invocation->text();
-            row.detail_color = invocation_color(in.invocation->state);
-        } else if (!a.enabled) {
-            row.detail = a.disabled_reason.value_or("");
+// What may be picked: "800-3000 rpm, step 50", "auto / manual", "Yes / No".
+std::string range_text(const DeviceControl& c) {
+    switch (c.kind) {
+    case ControlKind::Toggle:
+        return "Yes / No";
+    case ControlKind::Choice: {
+        std::string out;
+        for (const FieldValue& v : c.rule.choices) {
+            out += (out.empty() ? "" : " / ") + format_value(v, "");
         }
-        rows.push_back(std::move(row));
+        return out;
     }
-    return rows;
+    case ControlKind::Number: {
+        std::string out =
+            format_number(c.rule.minimum.value_or(0.0)) + "-" + format_number(c.rule.maximum.value_or(0.0));
+        if (!c.rule.unit.empty()) {
+            out += " " + c.rule.unit;
+        }
+        return out + ", step " + format_number(number_step(c.rule));
+    }
+    case ControlKind::NotEditable:
+        break;
+    }
+    return c.not_editable_reason;
+}
+
+// The highlighted control's hint: with a draft, what it replaces; otherwise
+// the rule's description and what may be picked (spec 10.1).
+std::string hint_text(const DeviceControl& c, const FieldValue* draft) {
+    if (draft) {
+        return "Now " + c.display + ". Enter: send";
+    }
+    std::string range = range_text(c);
+    if (c.rule.description.empty()) {
+        return range;
+    }
+    return range.empty() ? c.rule.description : c.rule.description + " " + range;
+}
+
+void add_controls(ScenePanel& p, const Device& d, const SceneInputs& in) {
+    if (d.controls.empty() || !in.controls) {
+        return;
+    }
+    const ControlPanel& panel = *in.controls;
+    const std::optional<std::size_t> highlighted = panel.highlighted();
+    const std::size_t first = std::min(panel.first_visible(), d.controls.size() - 1);
+    const std::size_t last = std::min(first + ControlPanel::kVisibleRows, d.controls.size());
+    for (std::size_t i = first; i < last; ++i) {
+        const DeviceControl& c = d.controls[i];
+        SceneControl row;
+        row.label = c.label;
+        row.highlighted = highlighted == i;
+        row.editable = d.can_write && c.kind != ControlKind::NotEditable;
+        row.invalid = c.invalid_reason.has_value();
+        if (const FieldValue* draft = panel.draft(c.property)) {
+            row.value = "[" + format_value(*draft, c.rule.unit) + "]";
+            row.draft = true;
+        } else {
+            row.value = c.display;
+        }
+        row.detail_color = kDimColor;
+        if (auto it = in.writes.find(c.property); it != in.writes.end()) {
+            row.detail = it->second.text();
+            row.detail_color = write_color(it->second.state);
+        } else if (row.invalid) {
+            row.detail = *c.invalid_reason;
+            row.detail_color = kWarnColor;
+        }
+        p.controls.push_back(std::move(row));
+    }
+    p.more_above = first > 0;
+    p.more_below = last < d.controls.size();
+    if (d.controls.size() > ControlPanel::kVisibleRows && highlighted) {
+        p.controls_position = std::to_string(*highlighted + 1) + "/" + std::to_string(d.controls.size());
+    }
+    if (!d.can_write) {
+        p.controls_note = "Read-only";
+    }
+    if (highlighted && *highlighted < d.controls.size()) {
+        const DeviceControl& c = d.controls[*highlighted];
+        p.hint = hint_text(c, panel.draft(c.property));
+    }
 }
 
 ScenePanel live_panel(const MarkerId& id, const DeviceView& v, bool lost, const SceneInputs& in) {
@@ -172,8 +242,12 @@ ScenePanel live_panel(const MarkerId& id, const DeviceView& v, bool lost, const 
     const Color accent = severity_color(d.status.severity);
     p.accent = lost ? accent.with_alpha(0.6f) : accent;
     for (const DeviceField& f : d.fields) {
-        p.fields.push_back(f.valid() ? SceneField{f.label, f.display, false}
-                                     : SceneField{f.label, "Invalid", true});
+        p.fields.push_back(f.valid() ? SceneField{f.label, f.display, false, f.alarm}
+                                     : SceneField{f.label, "Invalid", true, false});
+    }
+    p.two_columns = p.fields.size() > kSingleColumnFields;
+    if (d.hidden_fields > 0) {
+        p.more_fields = "+" + std::to_string(d.hidden_fields) + " more";
     }
     if (d.updated_at) {
         p.footer = "Updated " + format_timestamp(*d.updated_at);
@@ -181,9 +255,11 @@ ScenePanel live_panel(const MarkerId& id, const DeviceView& v, bool lost, const 
     if (v.refreshing) {
         p.footer += p.footer.empty() ? "Refreshing..." : "   Refreshing...";
     }
-    p.actions = action_rows(d, in);
-    if (!p.actions.empty()) {
-        p.footer += p.footer.empty() ? "Up/Down, Enter: run" : "   Up/Down, Enter: run";
+    add_controls(p, d, in);
+    if (!p.controls.empty()) {
+        const char* keys = d.can_write ? "Up/Down  Left/Right: change  Enter: send  Del: withdraw  Esc: close"
+                                       : "Up/Down  Esc: close";
+        p.footer += p.footer.empty() ? keys : std::string("   ") + keys;
     }
     return p;
 }
@@ -251,7 +327,7 @@ Scene build_scene(const SceneInputs& in) {
             if (selected)
                 selected_position = arrow->position;
         } else {
-            SceneRing ring{hud, label, color, selected, lost, warning, std::nullopt};
+            SceneRing ring{hud, label, color, selected, lost, warning, selected && sel.locked, std::nullopt};
             if (selected && !sel.panel_open && !sel.lost && !calibrating) {
                 ring.dwell_progress = sel.dwell_progress;
             }

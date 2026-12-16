@@ -30,7 +30,7 @@ public:
 
     // `auth_client` and `credentials` are for Keystone logins (D-107).
     NetworkWorker(std::unique_ptr<HttpClient> client, std::unique_ptr<HttpClient> auth_client,
-                  ProtocolContext context, std::optional<KeystoneCredentials> credentials);
+                  std::optional<KeystoneCredentials> credentials);
     // Cancels the request in progress and joins the thread.
     ~NetworkWorker();
     NetworkWorker(const NetworkWorker&) = delete;
@@ -51,7 +51,6 @@ private:
 
     std::unique_ptr<HttpClient> client_;
     std::unique_ptr<HttpClient> auth_client_;
-    const ProtocolContext context_;
     std::optional<KeystoneCredentials> credentials_;
     std::mutex mutex_;
     std::condition_variable wake_;

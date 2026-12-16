@@ -233,7 +233,6 @@ TEST_CASE("Keystone defaults; the removed network.protocol key is an error") {
     CHECK(c.network.keystone.project_domain == "Default");
     CHECK(c.network.keystone.project.empty());
     CHECK(c.network.keystone.relogin_margin_s == 60);
-    CHECK(c.network.s4t_actions.empty());
 
     // Removed with btxr (D-116): an error, not an unknown-key warning.
     for (const char* json : {R"({"network": {"protocol": "btxr"}})", R"({"network": {"protocol": "s4t"}})"}) {
@@ -272,62 +271,6 @@ TEST_CASE("Keystone settings and the auth_url transport policy") {
     // A password never belongs in the file, even under keystone.
     Config d;
     CHECK_FALSE(apply_json_config(d, R"({"network": {"keystone": {"password": "x"}}})").has_value());
-}
-
-TEST_CASE("S4T action presets") {
-    Config c;
-    auto r = apply_json_config(c, R"({"network": {"s4t_actions": {
-        "cnc_mill": [
-            {"action_id": "coolant.on", "label": "Coolant on", "kind": "command", "set": {"coolant_on": true}},
-            {"action_id": "spindle.slow", "label": "Spindle 900 rpm",
-             "set": {"spindle_speed_setpoint_rpm": 900, "mode": "manual", "feed": 0.5}}
-        ]
-    }}})");
-    REQUIRE(r.has_value());
-    CHECK(r->empty());
-    REQUIRE(c.network.s4t_actions.contains("cnc_mill"));
-    const auto& presets = c.network.s4t_actions.at("cnc_mill");
-    REQUIRE(presets.size() == 2);
-    CHECK(presets[0].action_id == "coolant.on");
-    CHECK(presets[0].kind == ActionKind::Command);
-    REQUIRE(presets[0].set.size() == 1);
-    CHECK(presets[0].set[0].first == "coolant_on");
-    CHECK(std::get<bool>(presets[0].set[0].second));
-    CHECK(presets[1].kind == ActionKind::Command); // Default kind.
-    REQUIRE(presets[1].set.size() == 3);
-    // Properties are sorted by name.
-    CHECK(presets[1].set[0].first == "feed");
-    CHECK(std::get<double>(presets[1].set[0].second) == doctest::Approx(0.5));
-    CHECK(std::get<std::string>(presets[1].set[1].second) == "manual");
-    CHECK(presets[1].set[2].first == "spindle_speed_setpoint_rpm");
-    CHECK(std::get<std::int64_t>(presets[1].set[2].second) == 900);
-    CHECK(validate(c).has_value());
-    CHECK(to_json(c).find("spindle.slow") != std::string::npos);
-
-    auto rejects = [](const char* json) {
-        Config x;
-        return !apply_json_config(x, json).has_value();
-    };
-    CHECK(rejects(
-        R"({"network": {"s4t_actions": {"p": [{"action_id": "Bad", "label": "x", "set": {"a": 1}}]}}})"));
-    CHECK(rejects(
-        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "", "set": {"a": 1}}]}}})"));
-    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {}}]}}})"));
-    CHECK(rejects(
-        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"a": [1]}}]}}})"));
-    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "kind": "x",
-                                                        "set": {"a": 1}}]}}})"));
-    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"a": 1}},
-        {"action_id": "a", "label": "y", "set": {"a": 2}}]}}})")); // Duplicate id.
-    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [
-        {"action_id": "a", "label": "x", "set": {"a": 1}}, {"action_id": "b", "label": "x", "set": {"a": 1}},
-        {"action_id": "c", "label": "x", "set": {"a": 1}}, {"action_id": "d", "label": "x", "set": {"a": 1}},
-        {"action_id": "e", "label": "x", "set": {"a": 1}}]}}})")); // More than four.
-    // Property names follow the Twin API: capitals and a leading underscore, no dots.
-    CHECK_FALSE(rejects(
-        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"Axis_X": 1, "_y": 2}}]}}})"));
-    CHECK(rejects(
-        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"fan.on": true}}]}}})"));
 }
 
 TEST_CASE("S4T marker map, lookup and polling") {
@@ -386,27 +329,10 @@ TEST_CASE("S4T marker map, lookup and polling") {
     CHECK(invalid(-1));
 }
 
-TEST_CASE("S4T clear presets") {
+TEST_CASE("the removed network.s4t_actions key is an error (D-117)") {
     Config c;
-    auto r = apply_json_config(c, R"({"network": {"s4t_actions": {"cnc_mill": [
-        {"action_id": "rpm.withdraw", "label": "Withdraw speed", "clear": "spindle_speed_setpoint_rpm"}]}}})");
-    REQUIRE(r.has_value());
-    const auto& p = c.network.s4t_actions.at("cnc_mill").at(0);
-    CHECK(p.clear == "spindle_speed_setpoint_rpm");
-    CHECK(p.set.empty());
-    CHECK(to_json(c).find(R"("clear": "spindle_speed_setpoint_rpm")") != std::string::npos);
-    CHECK(to_json(c).find(R"("set")") == std::string::npos);
-
-    auto rejects = [](const char* json) {
-        Config x;
-        return !apply_json_config(x, json).has_value();
-    };
-    // Exactly one of set and clear; clear names one valid property.
-    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x"}]}}})"));
-    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x",
-        "set": {"a": 1}, "clear": "a"}]}}})"));
-    CHECK(
-        rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "clear": "1a"}]}}})"));
-    CHECK(rejects(
-        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "clear": ["a"]}]}}})"));
+    auto r = apply_json_config(c, R"({"network": {"s4t_actions": {}}})");
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().find("network.s4t_actions was removed") != std::string::npos);
+    CHECK(to_json(Config{}).find("s4t_actions") == std::string::npos);
 }

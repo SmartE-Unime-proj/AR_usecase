@@ -1,7 +1,7 @@
 #pragma once
 
-#include "actions/action_invoker.hpp"
-#include "actions/action_menu.hpp"
+#include "actions/control_panel.hpp"
+#include "actions/control_writer.hpp"
 #include "app/scene_builder.hpp"
 #include "capture/frame.hpp"
 #include "config/config.hpp"
@@ -77,9 +77,18 @@ private:
     void report_auth_rejected(const ApiResult& result, TimePoint now);
     void handle_action_result(const ApiResult& result, TimePoint now);
     void refresh_selected(TimePoint now);
-    void activate_highlighted(TimePoint now);
+    // Controls of the open panel (spec 10.3).
+    struct SelectedTwin {
+        MarkerId marker;
+        const Device* device = nullptr;
+        const DeviceControl* control = nullptr; // The highlighted one.
+    };
+    std::optional<SelectedTwin> selected_twin(TimePoint now, bool needs_present);
+    void adjust_highlighted(int direction, bool large, TimePoint now);
+    void send_draft(TimePoint now);
+    void withdraw_highlighted(TimePoint now);
     void log_action_requested(const ApiRequest& request);
-    void sync_menu();
+    void sync_controls();
     void log_tracker_events(const TrackerEvents& events, bool from_update);
     void notify(std::string text, TimePoint now, Color color = {1.0f, 1.0f, 1.0f, 1.0f});
     void fail(std::string message, TimePoint now);
@@ -102,9 +111,9 @@ private:
     DeviceDirectory directory_;
     HealthMonitor health_;
     AuthSession auth_; // S4T login lifecycle; idle for btxr.
-    ActionMenu menu_;
-    ActionInvoker actions_;
-    // Wall-clock send time per action request id, for the audit log.
+    ControlPanel controls_;
+    ControlWriter writer_;
+    // Wall-clock send time per write request id, for the audit log.
     std::unordered_map<std::uint64_t, std::string> action_sent_at_;
     MappingConfig mapping_;
     std::optional<CalibrationSession> calibration_;

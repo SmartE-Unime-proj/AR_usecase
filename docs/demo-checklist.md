@@ -150,29 +150,43 @@ Start the S4T mock: `scripts/mock-service.bb` (Keystone on 5001, Twin API on
 ### Twins
 
 - [ ] `network_ready` logs `mapped_markers` 4 and `short_id_lookup` true
-- [ ] Tag 0 (cnc-mill-01): blue ring, status "Pending", "Spindle speed setpoint rpm 1500 -> 1800 rpm"; the mock logs no `by-short-id` request for tags 0–3
+- [ ] Tag 0 (cnc-mill-01): blue ring, status "Pending", control "Spindle speed setpoint 1500 -> 1800 rpm"; the mock logs no `by-short-id` request for tags 0–3
 - [ ] Keep tag 0 selected: the mock logs a `/status` request about every 2 s; after about 30 s "1800 rpm" and a green ring "In sync" appear without `R`, and the requests stop
 - [ ] Select another tag while tag 0 is pending: polling of tag 0 stops
 - [ ] Tag 3 resolves to the same twin; the mock logs one `/status` request for both
 - [ ] Tag 1 (printer-3d): green, "In sync"
-- [ ] Tag 2 (compressor): amber ring, "Unconfirmed", "Pressure bar 6.5 -> 8 bar"
-- [ ] Tag 7 (notice-board): read-only; its preset is disabled with "Read-only twin"
+- [ ] Tag 2 (compressor): amber ring, "Unconfirmed", control "Pressure 6.5 -> 8 bar"
+- [ ] Tag 7 (notice-board): "Controls  Read-only"; "Display on" and "Message" are dimmed; Left/Right show "Display on: Read-only twin" and nothing changes
 - [ ] Tag 4: "Unavailable", reason "no twin with this short id" (looked up: tag 4 is not mapped)
 - [ ] Tag 5: loading, then "Service timed out"; tag 6: "Invalid service response"
-- [ ] Tag 8 (cnc-mill-02, never reported, `null` revision): no fields, "In sync"; "Coolant off" and "Spindle 900 rpm" are enabled, "Manual mode" shows "Not allowed: mode" and "Withdraw speed" "Nothing to withdraw"
+- [ ] Tag 8 (cnc-mill-02, never reported, `null` revision): no fields, "In sync"; controls "Spindle speed setpoint - rpm" and "Coolant on -"; Delete shows "Nothing to withdraw"
 - [ ] With `"s4t_short_id_lookup": false`: tag 4 shows "Marker not registered" at once and the mock logs no lookup; `R` does nothing
 
-### Actions
+### Controls (phase 5, D-117 to D-119)
 
-- [ ] Tag 0, "Coolant off": `Accepted: Waiting for the device`; "Coolant on Yes -> No" while pending, then "No" after about 3 s without `R` (the spindle may still be pending)
-- [ ] Tag 0, "Manual mode": "Mode auto -> manual", then "manual" after about 4 s
-- [ ] Tag 0, "Withdraw speed" while the speed is pending: `Done: Withdrawn`; the arrow disappears and "Withdraw speed" becomes disabled with "Nothing to withdraw"
-- [ ] Tag 1, "Nozzle 300 C" is disabled with "Out of range: nozzle_temp_c"
-- [ ] Tag 1, "Withdraw fan": `Done: Withdrawn`
-- [ ] Tag 8, "Coolant off": red "Failed: Device has not reported yet"
-- [ ] Tag 2, "Stop": accepted; the property shows `Yes -> No` and never converges (the mock has no convergence for it); the ring stays amber and polling continues only while "Stop" is pending (about 60 s)
-- [ ] A refusal: `curl` a `POST /desired` with `{"properties": {"spindle_speed_setpoint_rpm": 5000}}` returns `422` with `details`; the client never sends it because the preset would be disabled
-- [ ] The audit log's `subject` is `glasses` and `action_completed` has a `correlation_id`
+- [ ] Tag 0: the panel lists 15 sensor fields in two columns and five controls ("Run", "Mode", "Spindle speed setpoint", "Feed override", "Coolant on"); none of the five appears among the fields
+- [ ] The footer reads "Up/Down  Left/Right: change  Enter: send  Del: withdraw  Esc: close"; the hint under the list follows the highlight, for example "Spindle speed setpoint. 800-3000 rpm, step 50"
+- [ ] Tag 0, Right on "Spindle speed setpoint" (pending at 1800): the row shows "[1850 rpm]" in the draft colour with a bar, the hint "Now 1500 -> 1800 rpm. Enter: send", and the ring a padlock; the mock logs no request
+- [ ] Shift+Right steps 500 rpm; holding Right repeats and stops at "[3000 rpm]"; Left back to 1800 removes the brackets and the padlock
+- [ ] Enter with a draft: "Sending...", then a notification "cnc-mill-01: Spindle speed setpoint - Accepted: Waiting for the device"; the draft disappears and the row shows `1500 -> 1850 rpm` until the mock converges. The mock logged `{"properties": {"spindle_speed_setpoint_rpm": 1850}}` with a single property
+- [ ] Enter without a draft does nothing (no request, no notification)
+- [ ] Tag 0, Right on "Mode" cycles auto → manual → maintenance → auto without any request; Enter on "[manual]" sends only `manual`, which converges after about 4 s
+- [ ] Tag 0, "Coolant on": Right shows "[No]"; Enter: `Yes -> No`, then "No" after about 3 s
+- [ ] Drafts on two rows: move the highlight away and back; both drafts stay. Enter sends only the highlighted one
+- [ ] Escape with drafts: the panel closes, `panel_closed` logs `drafts_discarded` true; after dwell the panel reopens without drafts
+- [ ] Edit lock: with a draft, turn so another tag is clearly closer to the centre for several seconds; the selection and panel stay, and the ring keeps its padlock. Without a draft the selection moves after about 1 s
+- [ ] Forgotten draft: leave a draft on one row, highlight another, and look at another tag; the panel stays until Escape. The padlock and the draft colour make the reason visible
+- [ ] Cover the locked tag past the lost grace: the selection moves on and `drafts_discarded` is logged
+- [ ] Tag 0, Delete on "Spindle speed setpoint" while pending: `Done: Withdrawn`; the arrow disappears. Delete again: "Spindle speed setpoint: Nothing to withdraw" without a request
+- [ ] Tag 0, Enter on a draft, then Enter or Delete on the same row before the answer: "still waiting for the last request"; another row can still be sent
+- [ ] Tag 1, "Nozzle temp": steps of 5 from 205.5 (210.5, 215.5, ...), capped at 280
+- [ ] Tag 8, a coolant draft and Enter: red "Failed: Device has not reported yet"; the draft stays, and Enter sends it again
+- [ ] Tag 9 (machining-cell): fields in two columns, "Alarm text" and "Alarm code" first in amber, and "+6 more"; "Controls" shows "1/11" and a mark below the six visible rows
+- [ ] Tag 9: Down through all rows scrolls the window (marks above and below, "7/11", ...) and wraps to the top; "Operator note" shows "Text input not supported" and "Spindle override" "No range" in the hint, and Left/Right on them only notify
+- [ ] Tag 9, "Chuck pressure": steps of 0.2 bar without rounding noise (6.7, 6.9, ...); "Work offset" cycles 54 → 55 → 56 → 57
+- [ ] A refusal: `curl` a `POST /desired` with `{"properties": {"spindle_speed_setpoint_rpm": 5000}}` returns `422` with `details`; the client never sends it because Left/Right stop at the bounds
+- [ ] The audit log's `subject` is `glasses`; `action_requested` and `action_completed` carry `operation` (`set` or `withdraw`), `property`, `value` and, when completed, a `correlation_id`
+- [ ] A configuration with `network.s4t_actions` exits with status 2 and says the key was removed
 
 ## Phase 3: mock actions
 
@@ -182,11 +196,10 @@ apply:
 
 - [ ] Dwell never invokes anything: the mock logs no `POST` while tags are only looked at
 - [ ] Down/Up (and Tab/Shift+Tab) move the highlight and wrap around; with the panel closed they do nothing
-- [ ] Cover the selected tag (LOST) and press Enter: "Tag lost: action not sent", no `POST`
-- [ ] Enter twice quickly on the same twin: the second shows "An action is already pending on ..."
+- [ ] Cover the selected tag (LOST) with a draft and press Enter: "Tag lost: not sent", no `POST`; the draft stays
 
 ### Audit log
 
-- [ ] `action_requested` and `action_completed` (component `action`) include subject, device id and name, action id, instance id, client request id, site/family/tag, requested_at, outcome, HTTP status, device version and latency
+- [ ] `action_requested` and `action_completed` (component `action`) include subject, device id and name, operation, property, value, client request id, site/family/tag, requested_at, outcome, HTTP status, device version and latency
 - [ ] `client_request_id` values are lowercase UUIDv7 (`xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx`) and the retry reuses the original one
 - [ ] Neither the Keystone token nor `BEASTTAGXR_PASSWORD` appears in the logs

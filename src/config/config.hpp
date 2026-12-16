@@ -76,17 +76,6 @@ struct KeystoneConfig {
     int relogin_margin_s = 60; // Log in again this long before the token expires.
 };
 
-// A parameterless HUD action that sets fixed desired values on an S4T twin
-// (D-109), or withdraws one desired value. Values are kept sorted by
-// property name; `set` is empty when `clear` is present.
-struct S4tActionPreset {
-    std::string action_id;
-    std::string label;
-    ActionKind kind = ActionKind::Command;
-    std::vector<std::pair<std::string, FieldValue>> set;
-    std::optional<std::string> clear = std::nullopt;
-};
-
 // site_id -> AprilTag ID -> board UUID (D-113).
 using S4tMarkerMap = std::map<std::string, std::map<int, std::string>>;
 
@@ -96,8 +85,6 @@ struct NetworkConfig {
     // Keystone identity API including the version, like OS_AUTH_URL.
     std::string auth_url = "https://example.invalid/v3";
     KeystoneConfig keystone;
-    // Twin profile -> presets.
-    std::map<std::string, std::vector<S4tActionPreset>> s4t_actions;
     // Markers bound without a request (D-113).
     S4tMarkerMap s4t_markers;
     // Look unmapped markers up with the draft short-ID route.

@@ -1,7 +1,8 @@
 #pragma once
 
-// Action invocation request and validated result (spec 11.6, docs/api.md 6).
+// A control write and its validated result (spec 10.3, docs/api-s4t.md 6).
 
+#include "model/device.hpp"
 #include "model/marker_id.hpp"
 
 #include <cstdint>
@@ -10,21 +11,20 @@
 
 namespace btxr {
 
-// Everything the client sends in `POST /action-invocations`, plus the
-// action id and label for logs and notifications. A retry after an unknown
-// outcome resends the same value, so the idempotent body never changes.
+// One write to one property of a twin: `POST /twin/{uuid}/desired` with that
+// property, or `DELETE /twin/{uuid}/desired/{property}` without a value. A
+// retry after an unknown outcome resends the same value, which is harmless:
+// the value is absolute.
 struct ActionInvocation {
-    std::string action_instance_id;
-    std::string action_id;    // Not sent; for logs and results.
-    std::string action_label; // Not sent; for the HUD.
     std::string device_id;
-    std::int64_t expected_device_version = 0;
-    std::string client_request_id;
+    std::string property;
+    std::optional<FieldValue> value; // Empty: withdraw the desired value.
+    std::string label;               // The control's label, for the HUD.
+    std::int64_t device_version = 0; // Twin revision when sent; for the audit log.
+    std::string client_request_id;   // For the audit log only: the Twin API has no idempotency keys.
     MarkerId marker;
-    std::string payload; // S4T only: the desired-values body (D-109).
-    // S4T only: the property a clear preset withdraws; sent as a DELETE
-    // instead of the payload.
-    std::optional<std::string> clear_property = std::nullopt;
+
+    bool withdraw() const { return !value.has_value(); }
 };
 
 enum class ActionResultKind { Accepted, Completed };
@@ -33,12 +33,12 @@ struct ActionResult {
     std::string client_request_id;
     std::string device_id;
     std::optional<std::string> device_name;
-    std::string action_id;
+    std::string property;
     ActionResultKind result = ActionResultKind::Completed;
     std::int64_t device_version = 0;
     std::string status_code;
     std::string status_label;
-    std::string correlation_id = {}; // S4T: links the write to the audit record.
+    std::string correlation_id = {}; // Links the write to the service's audit record.
 };
 
 } // namespace btxr

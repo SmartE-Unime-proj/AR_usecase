@@ -15,7 +15,13 @@ enum class InputAction {
     Refresh,
     EnterCalibration,
     ToggleCameraFeed,
-    ExitApplication
+    ExitApplication,
+    // Controls (spec 10, D-117): edit the highlighted control's draft.
+    IncreaseValue,
+    DecreaseValue,
+    IncreaseValueLarge, // Ten steps.
+    DecreaseValueLarge,
+    Withdraw, // Withdraw the highlighted control's desired value.
 };
 
 enum class CalibrationAction {

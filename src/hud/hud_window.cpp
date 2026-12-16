@@ -42,6 +42,8 @@ std::optional<Key> map_key(SDL_Keycode key) {
         return Key::Q;
     case SDLK_V:
         return Key::V;
+    case SDLK_DELETE:
+        return Key::Delete;
     default:
         return std::nullopt;
     }

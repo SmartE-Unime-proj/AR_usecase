@@ -27,6 +27,7 @@ struct SelectionState {
     std::optional<MarkerId> challenger;
     bool lost = false;
     bool panel_open = false;
+    bool locked = false;         // Edit lock (spec 8.6): no replacement while set.
     double dwell_progress = 0.0; // 0..1, meaningful while the panel is closed.
 };
 
@@ -48,6 +49,11 @@ public:
 
     // Closes the panel (Back). Dwell restarts from `now`.
     void close_panel(TimePoint now);
+
+    // Edit lock (spec 8.6, D-118): while held, no challenger is tracked or
+    // promoted. Has no effect without a selection; ends when the selection
+    // is cleared.
+    void hold(bool on);
 
     const SelectionState& state() const { return state_; }
 

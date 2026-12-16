@@ -23,8 +23,9 @@ threads_dep = dependency('threads')
 # parser (s4t_schema.cpp).
 # ---------------------------------------------------------------------------
 core_sources = files(
-  'src/actions/action_invoker.cpp',
-  'src/actions/action_menu.cpp',
+  'src/actions/control_panel.cpp',
+  'src/actions/control_writer.cpp',
+  'src/actions/controls.cpp',
   'src/actions/uuid.cpp',
   'src/app/cli.cpp',
   'src/app/scene_builder.cpp',
@@ -160,13 +161,14 @@ if doctest_dep.found()
     'unit_tests',
     files(
       'tests/unit/main.cpp',
-      'tests/unit/test_action_invoker.cpp',
-      'tests/unit/test_action_menu.cpp',
       'tests/unit/test_api_protocol.cpp',
       'tests/unit/test_api_schema.cpp',
       'tests/unit/test_auth_session.cpp',
       'tests/unit/test_calibration.cpp',
       'tests/unit/test_config.cpp',
+      'tests/unit/test_control_panel.cpp',
+      'tests/unit/test_control_writer.cpp',
+      'tests/unit/test_controls.cpp',
       'tests/unit/test_device_directory.cpp',
       'tests/unit/test_endpoint.cpp',
       'tests/unit/test_health_monitor.cpp',

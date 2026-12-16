@@ -18,6 +18,7 @@ struct SceneRing {
     bool selected = false;
     bool lost = false;
     bool warning = false;                 // Device data unavailable (spec 5.8).
+    bool locked = false;                  // Edit lock on the selection (spec 8.6).
     std::optional<double> dwell_progress; // 0..1, drawn as a radial arc.
 };
 
@@ -34,15 +35,18 @@ struct SceneField {
     std::string label;
     std::string value;
     bool invalid = false; // Drawn as a warning instead of a value.
+    bool alarm = false;   // Drawn in the warning colour (D-119).
 };
 
-// One row of the panel's action menu (spec 10.1-10.2).
-struct SceneAction {
+// One visible control row of the panel (spec 10.1).
+struct SceneControl {
     std::string label;
-    bool command = false; // Drawn with distinct warning styling.
-    bool enabled = true;
+    std::string value;  // The current value, or the draft as "[1850 rpm]".
+    bool draft = false; // `value` is an unsent draft: drawn in the draft colour.
     bool highlighted = false;
-    std::string detail; // Invocation state or disabled reason; may be empty.
+    bool editable = true; // Dimmed when the control or the twin cannot be edited.
+    bool invalid = false; // The reported value breaks the rule.
+    std::string detail;   // The latest write's state; may be empty.
     Color detail_color;
 };
 
@@ -53,7 +57,14 @@ struct ScenePanel {
     Color accent;
     bool lost = false;
     std::vector<SceneField> fields;
-    std::vector<SceneAction> actions;
+    bool two_columns = false;           // More than eight fields.
+    std::string more_fields;            // "+N more" for sensors beyond the bound; may be empty.
+    std::vector<SceneControl> controls; // The visible window only.
+    bool more_above = false;            // Hidden controls above the window.
+    bool more_below = false;
+    std::string controls_position; // "3/9" when the list scrolls; may be empty.
+    std::string controls_note;     // "Read-only"; may be empty.
+    std::string hint;              // About the highlighted control; may be empty.
     std::string footer;
 };
 

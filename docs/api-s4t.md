@@ -244,11 +244,13 @@ The twin becomes the `Device` the HUD shows:
 | `name` | `name` |
 | status | From `properties[].state`: any `unconfirmed` → warning "Unconfirmed"; any unknown state → unknown "Unknown state"; any `pending` → info "Pending"; otherwise normal "In sync" |
 | `converging` | Any property `pending` (§6.3) |
-| fields | Every key of `reported` in server order, then keys only in `desired`; at most 16. Keys that are not property names are skipped |
-| field label | The key with `_` as spaces and a capital first letter: "Spindle speed setpoint rpm" |
-| field value | The reported value: `Yes`/`No`, the number, or the text, followed by `allowed[key].unit`. While the property is not converged: `reported -> desired`, for example `1500 -> 1800 rpm`; `-` when nothing is reported yet |
-| invalid field | An object or array value, or a number outside `allowed[key].min..max` |
-| actions | The presets of the twin's `profile` (§6) |
+| `can_write` | `can_write` |
+| controls | One per property in `allowed`, in the allowlist's order, at most 32 (§6, D-117). Rules that are not objects, have an unknown `type`, or name an invalid property are skipped |
+| control label | The property with `_` as spaces and a capital first letter, without a trailing word that repeats the unit: "Spindle speed setpoint" for unit `rpm`, "Feed override" for `%` |
+| control value | The reported value: `Yes`/`No`, the number, or the text, followed by the rule's `unit`. While the property is not converged: `reported -> desired`, for example `1500 -> 1800 rpm`; `-` when nothing is reported yet. A reported value the rule refuses is marked |
+| fields | The other keys of `reported`, then keys only in `desired` that are not controls; at most 64 are read (D-119). Alarms (key contains `alarm`, value a non-empty string, `true` or non-zero) and invalid values come first; at most 24 are shown, the rest as "+N more". Keys that are not property names are skipped |
+| field label, value | As for controls, but sensors have no rule and so no unit |
+| invalid field | An object or array value |
 
 ### 5.3 What a `cnc_mill` reports
 
@@ -274,38 +276,45 @@ object holds:
 | `restart_interlock` | | `true` when the machine must be switched off and on before it restarts |
 | `mode`, `run`, `spindle_speed_setpoint_rpm`, `feed_override_pct`, `coolant_on` | | Current control settings |
 
-That is 20 fields, more than the HUD's limit of 16 (api.md §3.2). The HUD shows
-the first 16 in server order, so some control settings may not be shown. The
-machine's fixed data (ratings, rated tool life, location) is in the twin's
+That is 20 values. The five control settings are shown as controls, so the
+panel lists 15 sensor fields (D-119). The machine's fixed data (ratings, rated tool life, location) is in the twin's
 attributes, which the status route does not return yet.
 
-## 6. Actions
+## 6. Controls
 
-The HUD's actions stay parameterless (spec 10). Each one is a preset in
-`network.s4t_actions` that either sets fixed desired values (D-109) or
-withdraws one desired value (D-111):
+Every property in the twin's `allowed` object is a control on the panel
+(spec 10, D-117). Its rule decides how it is edited:
 
-```json
-"s4t_actions": {
-  "cnc_mill": [
-    {"action_id": "coolant.off", "label": "Coolant off", "kind": "command", "set": {"coolant_on": false}},
-    {"action_id": "spindle.withdraw", "label": "Withdraw speed", "clear": "spindle_speed_setpoint_rpm"}
-  ]
-}
-```
+| Rule | Control | Left / Right |
+|---|---|---|
+| `boolean` | Toggle | Flip |
+| Any `type` with `enum` | Choice | Next / previous value, wrapping |
+| `integer` or `number` with `min` and `max` | Number | Add / subtract the step, clamped; Shift: ten steps |
+| `integer` or `number` without both bounds | Not editable: "No range" | - |
+| `string` without `enum` | Not editable: "Text input not supported" | - |
 
-A twin shows the presets of its `profile`, at most four. A preset is disabled
-with a reason when:
+The step is `(max - min) / 50` rounded to 1, 2 or 5 times a power of ten,
+and at least 1 for an integer: 50 rpm for a spindle of 800–3000 rpm, 1 % for
+a feed override of 50–120 %, 5 for a nozzle of 0–280 °C.
+
+Left/Right change a draft that starts from the desired value, or else the
+reported one; Enter sends the highlighted control's draft as one
+`POST /desired` with that single property (§6.1); Delete withdraws its desired
+value (§6.2). Before sending, the client checks the draft against the rule
+the way the service does:
 
 | Reason | When |
 |---|---|
 | "Read-only twin" | `can_write` is `false` |
-| "Not allowed: <property>" | A `set` property is not in `allowed` |
-| "Wrong type: <property>" | A value does not have the rule's type (a boolean is never a number) |
-| "Out of range: <property>" | A number is outside `min..max` |
-| "Not an allowed value: <property>" | The rule has an `enum` without the value |
-| "Too long: <property>" | A string is longer than `max_length` (256 by default) |
-| "Nothing to withdraw" | A `clear` preset whose property is not in `desired` |
+| "Wrong type" | The value does not have the rule's type (a boolean is never a number) |
+| "Out of range" | A number is outside `min..max` |
+| "Not an allowed value" | The rule has an `enum` without the value |
+| "Too long" | A string is longer than `max_length` (256 by default) |
+| "Nothing to withdraw" | Delete on a property that is not in `desired` |
+
+Only a property whose own request is unanswered is busy; requests to
+different properties of a twin may be in flight together. A pending or
+unconfirmed value may be replaced by sending a new one.
 
 The Twin API has no idempotency keys or version binding. A retry after an
 unknown outcome sends the same request again, which is harmless: setting a
@@ -345,8 +354,8 @@ A refusal lists every property that failed:
 ```
 
 The HUD shows "Refused: <first property> <reason>"; the log has all of them
-(D-112). The client already disables presets the allowlist would refuse, so a
-`422` means the twin changed between the fetch and the write.
+(D-112). The client already checks drafts against the allowlist, so a `422`
+means the twin changed between the fetch and the write.
 
 ### 6.2 Withdrawing a value
 
@@ -363,9 +372,8 @@ This clears one desired value. It works for any property, on the allowlist or
 not, and does not change what the device does: it only withdraws the request.
 The client requires `ok: true`, a `correlation_id` and the requested
 `property`, and reports `Done: Withdrawn`. A `404` means nothing was desired
-for the property, which is what the preset wanted, so the client reports
-`Done: Nothing to withdraw` (D-111). A clear preset names exactly one
-property, so each activation is one request.
+for the property, which is what the user wanted, so the client reports
+`Done: Nothing to withdraw` (D-111). Each Delete is one request.
 
 Every write and every refused write is recorded in the service's audit log
 under the token's user name; the `correlation_id` links the answer to that
@@ -416,13 +424,18 @@ BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev \
 curl -X POST http://127.0.0.1:5001/mock/revoke-all   # forces a 401 and a new login
 ```
 
-The data maps room `building-a`, short IDs 0–8 (4 is unbound) to seven twins:
-a CNC mill with a pending property that converges after 30 s (tags 0 and 3),
-a printer in sync, a compressor with an unconfirmed property, a read-only
-notice board, a slow twin (5 s) with a `null` profile, one with an invalid
-body, and a second CNC mill that has never reported (tag 8, writes get `409`).
-Per-twin `_mock` settings: `desired_age_s`, `converge_ms`, `delay_ms` and `raw`
-(D-105).
+The data maps room `building-a`, short IDs 0–9 (4 is unbound) to eight twins:
+a CNC mill with the full telemetry of §5.3 and a pending property that
+converges after 30 s (tags 0 and 3), a printer in sync, a compressor with an
+unconfirmed property, a read-only notice board with two controls, a slow twin
+(5 s) with a `null` profile, one with an invalid body, a second CNC mill that
+has never reported (tag 8, writes get `409`), and a machining cell in alarm
+with eleven controls of every kind and 30 sensors (tag 9). Per-twin `_mock`
+settings: `desired_age_s`, `converge_ms`, `delay_ms` and `raw` (D-105).
+
+The mock does not keep the order of objects with more than eight keys (a
+Clojure hash map), so its fields and controls appear in an arbitrary order;
+the real service keeps the order it stores.
 
 ## 10. Live streams (not used)
 

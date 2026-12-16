@@ -40,7 +40,8 @@ SelectionEvents SelectionController::update(TimePoint now, std::span<const Selec
         if (it != candidates.end()) {
             current = &*it;
         } else {
-            // Lost grace expired or the marker was otherwise removed.
+            // Lost grace expired or the marker was otherwise removed. Any
+            // edit lock ends with it.
             state_ = {};
             events.cleared = true;
         }
@@ -73,7 +74,8 @@ SelectionEvents SelectionController::update(TimePoint now, std::span<const Selec
         dwell_start_ = now;
     }
 
-    const SelectionCandidate* challenger = closest_present(candidates, state_.selected);
+    const SelectionCandidate* challenger =
+        state_.locked ? nullptr : closest_present(candidates, state_.selected);
     const double threshold = current->distance * (1.0 - config_.challenger_improvement_ratio);
     if (challenger && challenger->distance < current->distance && challenger->distance <= threshold) {
         if (state_.challenger != challenger->id) {
@@ -98,6 +100,13 @@ SelectionEvents SelectionController::update(TimePoint now, std::span<const Selec
         }
     }
     return events;
+}
+
+void SelectionController::hold(bool on) {
+    state_.locked = on && state_.selected.has_value();
+    if (state_.locked) {
+        state_.challenger.reset();
+    }
 }
 
 void SelectionController::close_panel(TimePoint now) {

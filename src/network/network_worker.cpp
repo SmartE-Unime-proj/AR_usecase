@@ -9,9 +9,9 @@
 namespace btxr {
 
 NetworkWorker::NetworkWorker(std::unique_ptr<HttpClient> client, std::unique_ptr<HttpClient> auth_client,
-                             ProtocolContext context, std::optional<KeystoneCredentials> credentials)
-    : client_(std::move(client)), auth_client_(std::move(auth_client)), context_(std::move(context)),
-      credentials_(std::move(credentials)), thread_([this] { run(); }) {}
+                             std::optional<KeystoneCredentials> credentials)
+    : client_(std::move(client)), auth_client_(std::move(auth_client)), credentials_(std::move(credentials)),
+      thread_([this] { run(); }) {}
 
 NetworkWorker::~NetworkWorker() {
     {
@@ -75,7 +75,7 @@ ApiResult NetworkWorker::perform(const ApiRequest& request) {
         outcome = client_->get(path, stop_);
         break;
     }
-    return interpret_response(request, outcome, context_);
+    return interpret_response(request, outcome);
 }
 
 // Keystone login (docs/api-s4t.md 2). The token goes straight into the Twin
@@ -86,7 +86,7 @@ ApiResult NetworkWorker::login(const ApiRequest& request) {
     }
     HttpOutcome outcome =
         auth_client_->post(request_path(request), serialize_keystone_login(*credentials_), stop_);
-    ApiResult result = interpret_response(request, outcome, context_);
+    ApiResult result = interpret_response(request, outcome);
     if (outcome && outcome->subject_token) {
         if (std::holds_alternative<LoginResult>(result.outcome)) {
             client_->set_token(*outcome->subject_token);

@@ -61,7 +61,8 @@ constexpr Color kDim{0.70f, 0.70f, 0.72f, 1.0f};
 constexpr Color kPanelBackground{0.07f, 0.07f, 0.09f, 0.94f};
 constexpr Color kBackdrop{0.0f, 0.0f, 0.0f, 0.70f};
 constexpr Color kLostColor{1.00f, 0.72f, 0.10f, 1.0f};
-constexpr Color kCommandColor{1.00f, 0.72f, 0.10f, 1.0f};
+// Unsent drafts (spec 10.1): distinct from every status colour.
+constexpr Color kDraftColor{0.40f, 0.85f, 1.00f, 1.0f};
 constexpr Color kHighlight{1.0f, 1.0f, 1.0f, 0.14f};
 
 struct ColorVertex {
@@ -281,27 +282,38 @@ struct Renderer::Impl {
 
     double ring_radius() const { return u(26); }
 
-    struct ActionRow {
+    struct ControlRow {
         double y, h; // Relative to the panel top.
+    };
+
+    struct FieldRow {
+        double y, h;  // Relative to the panel top.
+        bool wrapped; // The value is on its own line.
     };
 
     struct PanelLayout {
         double x, y, w, h;
-        std::vector<bool> wrapped;     // Per field: value on its own line.
-        std::vector<ActionRow> action; // Per action row.
+        double column_w = 0;          // Width of one field column.
+        std::vector<FieldRow> fields; // Per field.
+        double more_fields_y = 0;     // "+N more".
+        double controls_header_y = 0; // "Controls", the note and the position.
+        std::vector<ControlRow> controls;
+        double hint_y = 0;
+        double footer_y = 0;
     };
 
     double panel_pad() const { return u(22); }
     // Horizontal space taken by padding and the accent bar.
     double panel_chrome() const { return 2 * panel_pad() + u(6); }
     double field_gap() const { return u(24); }
-    // Action rows: inner padding and the column for the command mark.
-    double action_pad() const { return u(6); }
-    double action_mark() const { return u(26); }
+    double column_gap() const { return u(40); }
+    // Control rows: inner padding, and the column for the scroll marks.
+    double control_pad() const { return u(6); }
 
     // The panel grows with its content up to 90 % of the display width;
-    // field rows that still do not fit put the value on the next line.
+    // field cells that still do not fit put the value on the next line.
     PanelLayout panel_layout(const ScenePanel& p, const Rect& safe) {
+        const double columns = p.two_columns ? 2.0 : 1.0;
         double content = u(660) - panel_chrome();
         auto widen = [&](double w) { content = std::max(content, w); };
         widen(measure(FontRole::Title, p.title).x);
@@ -309,41 +321,71 @@ struct Renderer::Impl {
         widen(measure(FontRole::Body, p.status).x);
         if (!p.footer.empty())
             widen(measure(FontRole::Small, p.footer).x);
+        if (!p.hint.empty())
+            widen(measure(FontRole::Small, p.hint).x);
         for (const SceneField& f : p.fields) {
-            widen(measure(FontRole::Body, f.label).x + field_gap() + measure(FontRole::Body, f.value).x);
+            const double cell =
+                measure(FontRole::Body, f.label).x + field_gap() + measure(FontRole::Body, f.value).x;
+            widen(cell * columns + (columns - 1) * column_gap());
         }
-        for (const SceneAction& a : p.actions) {
-            widen(action_mark() + measure(FontRole::Body, a.label).x + 2 * action_pad());
-            widen(action_mark() + measure(FontRole::Small, a.detail).x + 2 * action_pad());
+        for (const SceneControl& c : p.controls) {
+            widen(measure(FontRole::Body, c.label).x + field_gap() + measure(FontRole::Body, c.value).x +
+                  2 * control_pad());
+            widen(measure(FontRole::Small, c.detail).x + 2 * control_pad());
         }
         PanelLayout l;
         l.w = std::min<double>(content + panel_chrome(), width * 0.9);
         const double available = l.w - panel_chrome();
+        l.column_w = (available - (columns - 1) * column_gap()) / columns;
 
         double h = panel_pad();
         h += measure(FontRole::Title, p.title).y + u(4);
         h += measure(FontRole::Small, p.identity).y + u(12);
         h += measure(FontRole::Body, p.status).y + u(12);
-        for (const SceneField& f : p.fields) {
-            const Vec2 label = measure(FontRole::Body, f.label);
-            const Vec2 value = measure(FontRole::Body, f.value);
-            const bool wrap = label.x + field_gap() + value.x > available;
-            l.wrapped.push_back(wrap);
-            h += (wrap ? label.y + value.y : std::max(label.y, value.y)) + u(4);
-        }
-        if (!p.actions.empty()) {
-            h += u(10);
-        }
-        for (const SceneAction& a : p.actions) {
-            double row = 2 * action_pad() + measure(FontRole::Body, a.label).y;
-            if (!a.detail.empty()) {
-                row += measure(FontRole::Small, a.detail).y;
+        // Fields fill rows left to right; a row is as tall as its tallest cell.
+        for (std::size_t i = 0; i < p.fields.size(); i += static_cast<std::size_t>(columns)) {
+            double row_h = 0;
+            const std::size_t end = std::min(p.fields.size(), i + static_cast<std::size_t>(columns));
+            for (std::size_t k = i; k < end; ++k) {
+                const Vec2 label = measure(FontRole::Body, p.fields[k].label);
+                const Vec2 value = measure(FontRole::Body, p.fields[k].value);
+                const bool wrap = label.x + field_gap() + value.x > l.column_w;
+                l.fields.push_back({h, 0, wrap});
+                row_h = std::max(row_h, wrap ? label.y + value.y : std::max(label.y, value.y));
             }
-            l.action.push_back({h, row});
-            h += row + u(4);
+            for (std::size_t k = i; k < end; ++k) {
+                l.fields[k].h = row_h;
+            }
+            h += row_h + u(4);
         }
-        if (!p.footer.empty())
+        if (!p.more_fields.empty()) {
+            l.more_fields_y = h;
+            h += measure(FontRole::Small, p.more_fields).y + u(4);
+        }
+        if (!p.controls.empty()) {
+            h += u(10);
+            l.controls_header_y = h;
+            h += measure(FontRole::Small, "Controls").y + u(4);
+            for (const SceneControl& c : p.controls) {
+                double row = 2 * control_pad() + measure(FontRole::Body, c.label).y;
+                if (!c.detail.empty()) {
+                    row += measure(FontRole::Small, c.detail).y;
+                }
+                l.controls.push_back({h, row});
+                h += row + u(4);
+            }
+            if (p.more_below) {
+                h += u(14); // Room for the mark below the list.
+            }
+            if (!p.hint.empty()) {
+                l.hint_y = h;
+                h += measure(FontRole::Small, p.hint).y + u(4);
+            }
+        }
+        if (!p.footer.empty()) {
+            l.footer_y = h + u(8);
             h += u(8) + measure(FontRole::Small, p.footer).y;
+        }
         h += panel_pad();
         l.h = h;
         l.x = (width - l.w) / 2.0;
@@ -412,6 +454,13 @@ struct Renderer::Impl {
         if (r.selected) {
             ring(c, radius + u(9), u(2), kWhite.with_alpha(0.85f));
         }
+        if (r.locked) {
+            // A small padlock at the upper right: the edit lock (spec 8.6).
+            const Vec2 at{c.x + radius * 0.85, c.y - radius * 0.85};
+            const double bw = u(16), bh = u(12);
+            arc({at.x, at.y - bh / 2}, u(5), u(3), std::numbers::pi, std::numbers::pi, kDraftColor);
+            rect(at.x - bw / 2, at.y - bh / 2, bw, bh, kDraftColor);
+        }
         double label_offset = radius + u(12);
         if (r.dwell_progress) {
             const double arc_radius = radius + u(18);
@@ -448,20 +497,36 @@ struct Renderer::Impl {
                 Align::Center);
     }
 
+    // A small upward or downward triangle centred on (x, y).
+    void scroll_mark(double x, double y, bool up, Color color) {
+        const double w = u(9), h = u(7);
+        const double tip = up ? y - h / 2 : y + h / 2;
+        const double base = up ? y + h / 2 : y - h / 2;
+        triangle({x, tip}, {x - w, base}, {x + w, base}, color);
+    }
+
     void draw_panel_background(const ScenePanel& p, const PanelLayout& l) {
         rect(l.x, l.y, l.w, l.h, kPanelBackground);
         rect(l.x, l.y, u(6), l.h, p.accent);
-        // Highlighted row: a filled band. Commands: an amber bar (spec 10.2).
-        const double left = l.x + panel_pad() + u(6) - action_pad();
-        const double w = l.w - 2 * panel_pad() - u(6) + 2 * action_pad();
-        for (std::size_t i = 0; i < p.actions.size() && i < l.action.size(); ++i) {
-            const ActionRow& r = l.action[i];
-            if (p.actions[i].highlighted) {
+        // Highlighted control: a filled band; a draft: a bar in the draft colour.
+        const double left = l.x + panel_pad() + u(6) - control_pad();
+        const double w = l.w - 2 * panel_pad() - u(6) + 2 * control_pad();
+        for (std::size_t i = 0; i < p.controls.size() && i < l.controls.size(); ++i) {
+            const ControlRow& r = l.controls[i];
+            if (p.controls[i].highlighted) {
                 rect(left, l.y + r.y, w, r.h, kHighlight);
             }
-            if (p.actions[i].command) {
-                const float alpha = p.actions[i].enabled ? 1.0f : 0.45f;
-                rect(left, l.y + r.y, u(4), r.h, kCommandColor.with_alpha(alpha));
+            if (p.controls[i].draft) {
+                rect(left, l.y + r.y, u(4), r.h, kDraftColor);
+            }
+        }
+        if (!l.controls.empty()) {
+            const double mark_x = l.x + l.w - panel_pad() - u(9);
+            if (p.more_above) {
+                scroll_mark(mark_x, l.y + l.controls.front().y - u(10), true, kDim);
+            }
+            if (p.more_below) {
+                scroll_mark(mark_x, l.y + l.controls.back().y + l.controls.back().h + u(11), false, kDim);
             }
         }
         if (p.lost) {
@@ -477,38 +542,51 @@ struct Renderer::Impl {
         double y = l.y + pad;
         y += text_at(FontRole::Title, p.title, left, y, kWhite).y + u(4);
         y += text_at(FontRole::Small, p.identity, left, y, kDim).y + u(12);
-        y += text_at(FontRole::Body, p.status, left, y, p.lost ? kLostColor : p.accent).y + u(12);
-        for (std::size_t i = 0; i < p.fields.size(); ++i) {
+        text_at(FontRole::Body, p.status, left, y, p.lost ? kLostColor : p.accent);
+        const std::size_t columns = p.two_columns ? 2 : 1;
+        for (std::size_t i = 0; i < p.fields.size() && i < l.fields.size(); ++i) {
             const SceneField& f = p.fields[i];
-            const Color value_color = f.invalid ? kLostColor : kWhite;
-            const double h1 = text_at(FontRole::Body, f.label, left, y, kDim).y;
-            if (i < l.wrapped.size() && l.wrapped[i]) {
-                y += h1;
-                y += text_at(FontRole::Body, f.value, right, y, value_color, Align::Right).y + u(4);
-            } else {
-                const double h2 = text_at(FontRole::Body, f.value, right, y, value_color, Align::Right).y;
-                y += std::max(h1, h2) + u(4);
+            const FieldRow& r = l.fields[i];
+            const double cell_left = left + static_cast<double>(i % columns) * (l.column_w + column_gap());
+            const double cell_right = cell_left + l.column_w;
+            const double top = l.y + r.y;
+            const Color label_color = f.alarm ? kLostColor : kDim;
+            const Color value_color = f.invalid || f.alarm ? kLostColor : kWhite;
+            const double h1 = text_at(FontRole::Body, f.label, cell_left, top, label_color).y;
+            text_at(FontRole::Body, f.value, cell_right, r.wrapped ? top + h1 : top, value_color,
+                    Align::Right);
+        }
+        if (!p.more_fields.empty()) {
+            text_at(FontRole::Small, p.more_fields, left, l.y + l.more_fields_y, kDim);
+        }
+        if (!p.controls.empty()) {
+            const double header = l.y + l.controls_header_y;
+            const double title_w = text_at(FontRole::Small, "Controls", left, header, kDim).x;
+            if (!p.controls_note.empty()) {
+                text_at(FontRole::Small, p.controls_note, left + title_w + u(16), header, kLostColor);
+            }
+            if (!p.controls_position.empty()) {
+                text_at(FontRole::Small, p.controls_position, right - u(30), header, kDim, Align::Right);
             }
         }
-        for (std::size_t i = 0; i < p.actions.size() && i < l.action.size(); ++i) {
-            const SceneAction& a = p.actions[i];
-            const double top = l.y + l.action[i].y + action_pad();
-            const float alpha = a.enabled ? 1.0f : 0.45f;
-            if (a.command) {
-                text_at(FontRole::Body, "!", left + u(8), top, kCommandColor.with_alpha(alpha),
-                        Align::Center);
-            }
-            const double label_h =
-                text_at(FontRole::Body, a.label, left + action_mark(), top, kWhite.with_alpha(alpha)).y;
-            if (!a.detail.empty()) {
-                text_at(FontRole::Small, a.detail, left + action_mark(), top + label_h, a.detail_color);
+        for (std::size_t i = 0; i < p.controls.size() && i < l.controls.size(); ++i) {
+            const SceneControl& c = p.controls[i];
+            const double top = l.y + l.controls[i].y + control_pad();
+            const float alpha = c.editable ? 1.0f : 0.55f;
+            const Color value_color = c.draft     ? kDraftColor
+                                      : c.invalid ? kLostColor
+                                                  : kWhite.with_alpha(alpha);
+            const double label_h = text_at(FontRole::Body, c.label, left, top, kWhite.with_alpha(alpha)).y;
+            text_at(FontRole::Body, c.value, right, top, value_color, Align::Right);
+            if (!c.detail.empty()) {
+                text_at(FontRole::Small, c.detail, left, top + label_h, c.detail_color);
             }
         }
-        if (!l.action.empty()) {
-            y = l.y + l.action.back().y + l.action.back().h + u(4);
+        if (!p.hint.empty()) {
+            text_at(FontRole::Small, p.hint, left, l.y + l.hint_y, kDim);
         }
         if (!p.footer.empty()) {
-            text_at(FontRole::Small, p.footer, left, y + u(8), kDim.with_alpha(0.8f));
+            text_at(FontRole::Small, p.footer, left, l.y + l.footer_y, kDim.with_alpha(0.8f));
         }
     }
 

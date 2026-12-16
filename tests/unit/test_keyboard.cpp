@@ -28,7 +28,12 @@ TEST_CASE("HUD bindings") {
     CHECK(is(t(Key::C), InputAction::EnterCalibration));
     CHECK(is(t(Key::Q), InputAction::ExitApplication));
     CHECK(is(t(Key::V), InputAction::ToggleCameraFeed));
-    CHECK_FALSE(t(Key::Left));
+    // Phase 5 controls (spec 9.2, D-117).
+    CHECK(is(t(Key::Right), InputAction::IncreaseValue));
+    CHECK(is(t(Key::Left), InputAction::DecreaseValue));
+    CHECK(is(t(Key::Right, true), InputAction::IncreaseValueLarge));
+    CHECK(is(t(Key::Left, true), InputAction::DecreaseValueLarge));
+    CHECK(is(t(Key::Delete), InputAction::Withdraw));
 }
 
 TEST_CASE("calibration bindings") {
@@ -58,12 +63,17 @@ TEST_CASE("auto-repeat only drives continuous calibration adjustments") {
     CHECK_FALSE(translate_key({Key::F, false, true}, InputMode::Calibration));
     CHECK_FALSE(translate_key({Key::Tab, false, true}, InputMode::Calibration));
     CHECK(is(translate_key({Key::Left, false, true}, InputMode::Calibration), CalibrationAction::OffsetLeft));
+    // Holding Left/Right steps a draft; Delete never repeats.
+    CHECK(is(translate_key({Key::Right, false, true}, InputMode::Hud), InputAction::IncreaseValue));
+    CHECK(is(translate_key({Key::Left, true, true}, InputMode::Hud), InputAction::DecreaseValueLarge));
+    CHECK_FALSE(translate_key({Key::Delete, false, true}, InputMode::Hud));
+    CHECK_FALSE(translate_key({Key::Delete}, InputMode::Calibration));
 }
 
 TEST_CASE("keyboard adapter drains pending presses") {
     KeyboardAdapter kb;
     kb.push({Key::Down});
-    kb.push({Key::Left});
+    kb.push({Key::Q, false, true}); // Repeated: dropped.
     std::vector<InputEvent> out;
     kb.collect(InputMode::Hud, out);
     REQUIRE(out.size() == 1);

@@ -155,107 +155,6 @@ private:
     std::vector<std::string>& warnings_;
 };
 
-FieldValue preset_value(const json& v, const std::string& path) {
-    if (v.is_boolean()) {
-        return v.get<bool>();
-    }
-    if (v.is_number_integer()) {
-        if (v.is_number_unsigned() &&
-            v.get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-            throw ConfigError{path + " is out of range"};
-        }
-        return v.get<std::int64_t>();
-    }
-    if (v.is_number()) {
-        return v.get<double>();
-    }
-    if (v.is_string()) {
-        return v.get<std::string>();
-    }
-    throw ConfigError{path + " must be a boolean, number or string"};
-}
-
-S4tActionPreset read_preset(const Reader& r) {
-    r.check_keys({"action_id", "label", "kind", "set", "clear"});
-    S4tActionPreset a;
-    std::string kind = "command";
-    r.read("action_id", a.action_id);
-    r.read("label", a.label);
-    r.read("kind", kind);
-    if (!is_valid_code(a.action_id)) {
-        throw ConfigError{r.key_path("action_id") + " must match [a-z][a-z0-9_.-]{0,63}"};
-    }
-    const std::size_t label = code_points(a.label);
-    if (label < 1 || label > kMaxActionLabel) {
-        throw ConfigError{r.key_path("label") + " must have 1.." + std::to_string(kMaxActionLabel) +
-                          " characters"};
-    }
-    if (kind == "command") {
-        a.kind = ActionKind::Command;
-    } else if (kind == "acknowledge") {
-        a.kind = ActionKind::Acknowledge;
-    } else {
-        throw ConfigError{r.key_path("kind") + " must be \"command\" or \"acknowledge\""};
-    }
-    const json* set = r.value("set");
-    const json* clear = r.value("clear");
-    if (set && clear) {
-        throw ConfigError{r.key_path("clear") + " and set are mutually exclusive"};
-    }
-    if (clear) {
-        // Withdraws one desired value (D-111).
-        if (!clear->is_string() || !is_s4t_property_name(clear->get<std::string>())) {
-            throw ConfigError{r.key_path("clear") +
-                              " must be a property name matching [A-Za-z_][A-Za-z0-9_]{0,63}"};
-        }
-        a.clear = clear->get<std::string>();
-        return a;
-    }
-    if (!set || !set->is_object() || set->empty()) {
-        throw ConfigError{r.key_path("set") + " must be a non-empty object"};
-    }
-    for (const auto& [property, v] : set->items()) {
-        const std::string path = r.key_path("set") + "." + property;
-        if (!is_s4t_property_name(property)) {
-            throw ConfigError{path + ": property names must match [A-Za-z_][A-Za-z0-9_]{0,63}"};
-        }
-        a.set.emplace_back(property, preset_value(v, path));
-    }
-    return a;
-}
-
-// network.s4t_actions: {"<profile>": [preset, ...]} (D-109).
-std::map<std::string, std::vector<S4tActionPreset>> read_s4t_actions(const json& v, const std::string& path,
-                                                                     std::vector<std::string>& warnings) {
-    if (!v.is_object()) {
-        throw ConfigError{path + " must be an object"};
-    }
-    std::map<std::string, std::vector<S4tActionPreset>> result;
-    for (const auto& [profile, list] : v.items()) {
-        std::string p = path;
-        p += '.';
-        p += profile;
-        if (!is_valid_scope_token(profile)) {
-            throw ConfigError{p + ": profile names must match [A-Za-z0-9._-]{1,64}"};
-        }
-        if (!list.is_array() || list.size() > kMaxActions) {
-            throw ConfigError{p + " must be an array of at most " + std::to_string(kMaxActions) + " actions"};
-        }
-        std::vector<S4tActionPreset> presets;
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            S4tActionPreset a = read_preset(Reader(list[i], p + "[" + std::to_string(i) + "]", warnings));
-            for (const auto& other : presets) {
-                if (other.action_id == a.action_id) {
-                    throw ConfigError{p + ": duplicate action_id " + a.action_id};
-                }
-            }
-            presets.push_back(std::move(a));
-        }
-        result[profile] = std::move(presets);
-    }
-    return result;
-}
-
 // The largest tag ID accepted in network.s4t_markers; larger than any
 // supported family.
 constexpr int kMaxMarkerTagId = 999999;
@@ -303,34 +202,6 @@ json s4t_markers_json(const S4tMarkerMap& markers) {
             t[std::to_string(id)] = uuid;
         }
         j[site] = std::move(t);
-    }
-    return j;
-}
-
-json preset_value_json(const FieldValue& v) {
-    return std::visit([](const auto& x) { return json(x); }, v);
-}
-
-json s4t_actions_json(const std::map<std::string, std::vector<S4tActionPreset>>& actions) {
-    json j = json::object();
-    for (const auto& [profile, presets] : actions) {
-        json list = json::array();
-        for (const auto& a : presets) {
-            json preset = {{"action_id", a.action_id},
-                           {"label", a.label},
-                           {"kind", a.kind == ActionKind::Command ? "command" : "acknowledge"}};
-            if (a.clear) {
-                preset["clear"] = *a.clear;
-            } else {
-                json set = json::object();
-                for (const auto& [property, value] : a.set) {
-                    set[property] = preset_value_json(value);
-                }
-                preset["set"] = std::move(set);
-            }
-            list.push_back(std::move(preset));
-        }
-        j[profile] = std::move(list);
     }
     return j;
 }
@@ -409,7 +280,12 @@ void read_config(const Reader& root, Config& c) {
             throw ConfigError{"network.protocol was removed: S4T is the only protocol "
                               "(docs/api-s4t.md); delete the key"};
         }
-        r.check_keys({"base_url", "auth_url", "keystone", "s4t_actions", "s4t_markers", "s4t_short_id_lookup",
+        if (r.has("s4t_actions")) {
+            // Replaced by controls built from each twin's allowlist (D-117).
+            throw ConfigError{"network.s4t_actions was removed: twins now offer their allowed "
+                              "properties as controls (D-117); delete the key"};
+        }
+        r.check_keys({"base_url", "auth_url", "keystone", "s4t_markers", "s4t_short_id_lookup",
                       "s4t_poll_interval_ms", "request_timeout_ms", "health_interval_ms",
                       "maximum_response_bytes", "allow_redirects", "verify_certificate", "development_mode"});
         r.read("base_url", c.network.base_url);
@@ -421,9 +297,6 @@ void read_config(const Reader& root, Config& c) {
             k.read("project", c.network.keystone.project);
             k.read("project_domain", c.network.keystone.project_domain);
             k.read("relogin_margin_s", c.network.keystone.relogin_margin_s);
-        }
-        if (const json* actions = r.value("s4t_actions")) {
-            c.network.s4t_actions = read_s4t_actions(*actions, r.key_path("s4t_actions"), r.warnings());
         }
         if (const json* markers = r.value("s4t_markers")) {
             c.network.s4t_markers = read_s4t_markers(*markers, r.key_path("s4t_markers"));
@@ -650,7 +523,6 @@ std::string to_json(const Config& c, int indent) {
             {"project", c.network.keystone.project},
             {"project_domain", c.network.keystone.project_domain},
             {"relogin_margin_s", c.network.keystone.relogin_margin_s}}},
-          {"s4t_actions", s4t_actions_json(c.network.s4t_actions)},
           {"s4t_markers", s4t_markers_json(c.network.s4t_markers)},
           {"s4t_short_id_lookup", c.network.s4t_short_id_lookup},
           {"s4t_poll_interval_ms", c.network.s4t_poll_interval_ms},

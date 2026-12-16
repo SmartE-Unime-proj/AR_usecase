@@ -4,22 +4,25 @@ BeastTagXR is a native C++23 HUD for VITURE Beast XR glasses. It detects
 AprilTags in the glasses' V4L2 camera and draws status-colored rings at their
 approximate direction on a borderless fullscreen SDL3/OpenGL window. Tags are
 resolved to devices through an authenticated REST service, and a
-center-selected tag gets a device panel after a one-second dwell, with a
-menu of parameterless actions invoked from the keyboard.
+center-selected tag gets a device panel after a one-second dwell, with
+controls for the properties the service allows the user to set.
 
 The full design is in [docs/BeastTagXR-Specification.md](docs/BeastTagXR-Specification.md).
 
-**Status: phase 3 (mock actions).** Phase 1 covers configuration, V4L2
+**Status: phase 5 (S4T controls).** Phase 1 covers configuration, V4L2
 YUV422 capture, AprilTag detection, temporal confirmation, center tracking,
 camera-to-HUD mapping, interactive calibration, center selection with
 hysteresis, dwell feedback, and structured JSON logging. Phase 2 adds the
-[device service API](docs/api.md), JWT bearer authentication from the
-environment, marker resolution and device lookup on a network worker thread,
+device service API, authentication from the environment, marker
+resolution and device lookup on a network worker thread,
 typed schema validation, an in-memory cache, and read-only device panels with
 loading and unavailable states. Phase 3 adds the panel's action menu,
 idempotent version-bound action invocation, result notifications and a
-stateful mock service. The glasses' buttons report nothing to the host, so
-input is keyboard only
+stateful mock service. Phase 5 replaces the action menu with controls built
+from the twin's allowlist: pick a value with Left/Right, send it with Enter,
+withdraw it with Delete (D-117). The S4T backend
+([docs/api-s4t.md](docs/api-s4t.md)) is the only protocol. The glasses'
+buttons report nothing to the host, so input is keyboard only
 ([D-096](docs/decisions.md)).
 
 ## Dependencies (Gentoo)
@@ -78,20 +81,22 @@ client were removed (D-116); the document is kept for reference.
 
 | Key | HUD | Calibration |
 |---|---|---|
-| Arrows | Up/Down: previous/next item | Offset, or move the HUD area |
-| Shift + Left/Right | | Scale, or HUD-area width |
+| Arrows | Up/Down: previous/next control; Left/Right: change its value | Offset, or move the HUD area |
+| Shift + Left/Right | Change the value ten steps | Scale, or HUD-area width |
 | Shift + Up/Down | | HUD-area height |
 | Tab / Shift+Tab | Next / previous item | Switch between mapping and HUD area (Tab) |
-| Enter / Space | Activate | Accept (Enter) |
-| Escape / Backspace | Back (close panel) | Cancel (Escape) |
+| Enter / Space | Send the picked value | Accept (Enter) |
+| Delete | Withdraw the desired value | |
+| Escape / Backspace | Back (close panel, discard picked values) | Cancel (Escape) |
 | R / F5 | Refresh selected device | Reset (R) |
 | F | | Toggle horizontal flip |
 | C | Enter calibration | |
 | V | Toggle the demonstration camera feed | |
 | Q | Quit | |
 
-In an open panel, Up/Down select an action and Enter invokes it. Nothing is
-ever invoked by dwell.
+In an open panel, Up/Down select a control, Left/Right pick a new value
+(shown in brackets until it is sent) and Enter sends it. While a picked value
+is unsent, the panel stays on its tag. Nothing is ever written by dwell.
 
 The dot at the top left pulses while camera frames are processed. Its color
 shows the device service: gray unknown, green reachable, amber unreachable or
