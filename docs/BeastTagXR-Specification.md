@@ -57,7 +57,20 @@ A status-colored ring indicating the approximate position of a confirmed tag.
 
 ### 2.7 Action
 
-A parameterless typed operation supplied by the service. An action may be read-only or command-like.
+A write the user makes from the panel. Since phase 5 (section 10, D-117)
+every action is a control: setting one property of a twin to a value the
+service allows, or withdrawing a value set earlier.
+
+### 2.8 Control
+
+A panel row for one property the service allows this token to set on this
+twin (the twin's `allowed` rules, `docs/api-s4t.md` 5). Its type comes from
+the rule: toggle (boolean), choice (enumerated values) or number (bounded
+range).
+
+### 2.9 Draft
+
+A value picked on a control with Left/Right but not sent yet.
 
 ---
 
@@ -87,8 +100,8 @@ The initial prototype shall include:
 - Static pre-issued JWT authentication
 - In-memory caching
 - Typed, bounded device data
-- Typed, parameterless actions
-- Action invocation against a mock service
+- Controls built from the service's typed allowlist (section 10)
+- Control writes against a mock service
 - Structured JSON logging
 - CLI diagnostics
 - Meson build files
@@ -278,7 +291,9 @@ value settles.
 `loading` uses a pulsing neutral ring. `unavailable` uses a neutral warning
 ring; `lost` uses the same ring with a lost indicator.
 
-There is no pinned state in the prototype.
+There is no pinned state in the prototype. The one exception is the edit
+lock of section 8.6: while the panel holds a draft, the selection stays on its
+marker.
 
 ### 5.9 Panel contents
 
@@ -287,10 +302,14 @@ The expanded panel shall show:
 - Device name, if available
 - Scoped tag identity
 - Device status
-- Bounded list of typed data fields
+- Bounded list of typed data fields (sensors): the reported values that are
+  not controls. Alarm and invalid fields come first in the warning colour.
+  More than eight fields are laid out in two columns. At most 24 are shown;
+  the rest are summarized as "+N more".
 - Last update time, if supplied
-- Available actions
-- Current request or action state
+- Controls (section 10), with the highlighted control's description and
+  range on a hint line beneath it
+- Current request state per control
 
 The compact marker label shall show:
 
@@ -601,6 +620,16 @@ If the selected marker disappears:
 - Another marker is not selected until the grace period expires.
 - A returning observation restores the previous selection without requiring another dwell.
 
+### 8.6 Edit lock
+
+While any control of the selected marker's panel holds a draft (section
+10.3), the selection does not move to another marker: challenger hysteresis
+(8.2) is suspended and a challenger is not tracked. The ring shows a lock
+mark. The lock ends when the last draft is sent or dropped, when the panel is
+closed with `Back`, or when the lost grace period (8.5) expires; drafts are
+discarded in the last two cases. Losing the marker for less than the grace
+period keeps the drafts. Amendment D-118.
+
 ---
 
 ## 9. Input System
@@ -617,7 +646,14 @@ enum class InputAction {
     Back,
     Refresh,
     EnterCalibration,
-    ExitApplication
+    ToggleCameraFeed,
+    ExitApplication,
+    // Phase 5 (D-117): edit the highlighted control's draft.
+    IncreaseValue,
+    DecreaseValue,
+    IncreaseValueLarge,
+    DecreaseValueLarge,
+    Withdraw
 };
 
 enum class CalibrationAction {
@@ -652,8 +688,14 @@ Suggested bindings:
 | Up or Shift+Tab | `PreviousItem` |
 | Enter or Space | `Activate` |
 | Escape or Backspace | `Back` |
+| Right / Left | `IncreaseValue` / `DecreaseValue` |
+| Shift+Right / Shift+Left | `IncreaseValueLarge` / `DecreaseValueLarge` |
+| Delete | `Withdraw` |
 | R or F5 | `Refresh` |
 | V | `ToggleCameraFeed` (demonstration feed, section 5.1) |
+
+Holding Left or Right repeats it; auto-repeat is ignored for every other key
+so that `Activate` and `Back` never fire twice.
 
 In calibration mode, arrow keys emit offset actions, Shift plus left/right emit
 scale actions, `F` toggles horizontal flip, `R` resets, Enter accepts, and
@@ -674,82 +716,104 @@ keyboard.
 
 ---
 
-## 10. Menus and Actions
+## 10. Controls
 
-### 10.1 Menu presentation
+Amended for phase 5 (D-117). The earlier menu of at most four parameterless
+actions, configured as presets (D-109, D-111), is replaced by controls built
+from the twin's allowlist.
 
-The expanded panel shall contain a vertical action menu.
+### 10.1 Presentation
 
-Limits:
+The expanded panel contains a vertical list of controls, one per property in
+the twin's `allowed` object, in the service's order.
 
-- Phase 3 maximum four actions
-- Up to four visible simultaneously
-- Scrolling is deferred; a response exceeding the current limit is rejected
-- One highlighted action
-- Read-only and command actions visually distinguished
+- At most 32 controls per twin; further properties are logged and dropped.
+- Up to six controls are visible at once. The list scrolls with the
+  highlight; marks above and below show hidden rows, and a position such as
+  `3/9` is shown when the list scrolls.
+- One highlighted control. `NextItem` and `PreviousItem` move the highlight
+  and wrap around.
+- A property shown as a control is not repeated among the data fields.
+- A row shows the label, the current value with its unit, and while the
+  property is not converged, `reported -> desired`. A row with a draft shows
+  the draft in a distinct colour, whether or not it is highlighted.
+- The highlighted control has a hint line: the rule's description, its range
+  or values, and for numbers the step.
+- The label is derived from the property name; a trailing word that repeats
+  the unit (such as `rpm`, or `pct` for `%`) is dropped.
 
-### 10.2 Action classes
+### 10.2 Control types
 
-The service may return these action kinds:
+| Rule in `allowed` | Control | `IncreaseValue` / `DecreaseValue` |
+|---|---|---|
+| `boolean` | Toggle | Flip the draft |
+| Any type with `enum` | Choice | Next / previous value, wrapping |
+| `integer` or `number` with both `min` and `max` | Number | Add / subtract the step, clamped to the range |
+| `integer` or `number` without both bounds | Not editable: "No range" | - |
+| `string` without `enum` | Not editable: "Text input not supported" | - |
 
-```text
-acknowledge
-command
-```
+The number step is `(max - min) / 50` rounded to the nearest of 1, 2 or 5
+times a power of ten; for an integer it is at least 1 and whole. The `Large`
+variants step ten times as far. Number drafts are rounded to the step's
+precision.
 
-Behavior:
+A twin whose token cannot write (`can_write: false`) shows its controls with
+a "Read-only" note; nothing can be edited.
 
-| Kind | Activation |
-|---|---|
-| `acknowledge` | Explicit activation with visual feedback |
-| `command` | Explicit activation with distinct warning styling |
+### 10.3 Drafts and sending
 
-Dwell does not activate any action. `Refresh` is a fixed local input action,
-not a server-provided menu action.
+A draft starts from the property's desired value if there is one, otherwise
+from its reported value. Without either, a toggle starts from `false`, a
+choice from its first value and a number from `min`.
 
-### 10.3 Confirmation policy
+- Several controls may hold drafts at once; moving the highlight keeps them.
+- A draft that equals the current value is dropped, so stepping back
+  undoes it.
+- `Activate` sends the highlighted control's draft as one
+  `POST /twin/{uuid}/desired` with that single property. Without a draft it
+  does nothing.
+- A pending or unconfirmed value can be replaced: a new draft is sent like any
+  other and replaces the desired value.
+- `Withdraw` sends `DELETE /twin/{uuid}/desired/{property}` for the
+  highlighted control when the property has a desired value, and also drops
+  its draft. Otherwise it reports "Nothing to withdraw".
+- While a control's own request is unanswered, that control can neither send
+  nor withdraw. Other controls stay usable.
+- An accepted write drops the draft. After a failure or an unknown outcome
+  the draft stays, so `Activate` repeats the same request.
+- `Back` closes the panel and discards every draft of the twin.
+- A refresh drops drafts whose control has disappeared, is no longer
+  editable, or whose value the rule no longer allows.
 
-The prototype does not require a separate confirmation dialog.
+Dwell never edits or sends anything. `Refresh` is a fixed local input action,
+not a control.
 
-A command is sufficiently deliberate because it requires:
+### 10.4 Confirmation policy
+
+There is no separate confirmation dialog. A write is deliberate because it
+requires:
 
 1. Opening or focusing the panel.
-2. Navigating to a particular menu item.
-3. Pressing the mapped `Activate` button.
+2. Highlighting a control.
+3. Picking a different value with Left/Right.
+4. Pressing `Activate`.
 
-This no-confirmation policy applies only to the mock-service prototype.
+A single accidental key press cannot write: `Activate` without a draft does
+nothing, and a draft alone sends nothing. `Withdraw` is a single key press;
+it only removes a request and does not change what the device does. This
+policy applies only to the prototype and its mock service. Dangerous or
+safety-critical actions are out of scope.
 
-Dangerous or safety-critical actions are out of scope.
+### 10.5 Server trust model
 
-### 10.4 Server trust model
+The client offers only what the service's `allowed` rules permit for this
+token and checks drafts against them before sending (type, `min`/`max`,
+`enum`, `max_length`). The service checks again and may refuse (`422`). The
+client has no local allowlist of its own.
 
-The prototype trusts the configured service to supply valid action identifiers.
-
-The client does not maintain a local action allowlist.
-
-The response may supply:
-
-- An action identifier matching `[a-z][a-z0-9_.-]{0,63}`
-- Action instance identifier
-- Human-readable label
-- Action kind
-- Enabled state
-- Disabled reason
-- Expected device version
-
-The response may not supply:
-
-- Arbitrary URLs
-- Arbitrary HTTP methods
-- Scripts
-- HTML
-- Action parameters
-
-### 10.5 Parameterless actions
-
-All prototype actions are parameterless.
-
-Set points, text input, numeric entry, and arbitrary forms are deferred.
+The service may not supply URLs, HTTP methods, scripts or HTML. Free text
+entry, multi-property forms and arbitrary set points beyond the rules remain
+deferred.
 
 ---
 
@@ -985,9 +1049,9 @@ They remain subject to the maximum message length.
 | Device name | 80 characters |
 | Status label | 40 characters |
 | Formatted field value | 40 characters |
-| Data fields | 16 |
-| Actions | 4 |
-| Action label | 48 characters |
+| Data fields read | 64 |
+| Data fields shown | 24 |
+| Controls | 32 (6 visible) |
 | HTTP response body | 64 KiB |
 | Error message | 256 characters |
 | Active markers | 5 |
@@ -1584,10 +1648,10 @@ The prototype is complete when it can demonstrate the following:
 18. Resolve the scoped marker through authenticated HTTPS REST.
 19. Fetch and validate a bounded device representation.
 20. Display bounded Boolean, integer, float, and string fields.
-21. Display at most four typed parameterless actions.
-22. Navigate actions through keyboard input.
-23. Invoke mock-service actions only through explicit activation.
-24. Never invoke an action through dwell.
+21. Display the twin's allowed properties as controls, scrolling past six.
+22. Navigate and edit controls through keyboard input.
+23. Write to the mock service only by sending a picked value with explicit activation.
+24. Never write through dwell.
 25. Use a client request ID for idempotency.
 26. Report pending, success, failure, and unknown outcomes.
 27. Continue processing and rendering after ordinary REST failures.
@@ -1641,19 +1705,27 @@ unavailable state.
 - Mock-service command execution
 
 Phase 3 accepts no more than four actions per device and does not implement
-menu scrolling.
+menu scrolling. Phase 5 lifts both limits (section 10).
 
 ### 22.4 Phase 4: Glasses buttons (dropped)
 
 Investigated and dropped: the glasses' buttons report nothing to the host
 (section 9.3, decision D-096). The keyboard remains the only input.
 
-### 22.5 Later: live updates
+### 22.5 Phase 5: S4T controls
+
+- Controls from the twin's `allowed` rules (section 10), replacing presets
+- Drafts edited with Left/Right, sent with `Activate`, withdrawn with `Withdraw`
+- Edit lock on the selection (section 8.6)
+- Sensor fields without the controls, alarms first, two columns, "+N more"
+- Removal of the btxr protocol (D-116)
+
+### 22.6 Later: live updates
 
 Live updates, including any future WebSocket design, are outside this
 specification and will be designed when needed.
 
-### 22.6 Later research
+### 22.7 Later research
 
 - AprilTag pose estimation using intrinsics and known tag size
 - Multi-distance calibration
@@ -1694,16 +1766,14 @@ Mitigation:
 Mitigation:
 
 - Dwell cannot issue actions
-- Explicit keyboard activation
-- Command actions use distinct styling
-- Prototype commands target a mock service
-- Parameterless actions only
-- Idempotent requests
-- Expected device version binding
+- Explicit keyboard activation of a value picked beforehand (section 10.4)
+- Values are limited to the service's allowlist, checked before sending
+- Prototype writes target a mock service
+- Writes set absolute values, so a repeated request has the same effect
 
 ### 23.4 Server compromise or misconfiguration
 
-The prototype trusts the configured server’s typed action definitions and does not use a local allowlist.
+The prototype trusts the configured server’s `allowed` rules and does not use a local allowlist.
 
 Mitigation:
 
