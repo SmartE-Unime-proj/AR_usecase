@@ -63,6 +63,9 @@
       "relogin_margin_s": 60
     },
     "s4t_actions": {},
+    "s4t_markers": {},
+    "s4t_short_id_lookup": false,
+    "s4t_poll_interval_ms": 2000,
     "request_timeout_ms": 3000,
     "health_interval_ms": 10000,
     "maximum_response_bytes": 65536,

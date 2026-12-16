@@ -88,7 +88,7 @@ Activation ActionInvoker::activate(const MarkerId& marker, const Device& device,
     }
     send(e, ActionInvocation{action.action_instance_id, action.action_id, action.label, device.device_id,
                              action.expected_device_version, std::move(client_request_id), marker,
-                             action.payload});
+                             action.payload, action.clear_property});
     return {ActivateResult::Sent, {}};
 }
 

@@ -37,6 +37,9 @@ struct KeystoneCredentials {
 // Lowercase canonical UUID, as the Twin API uses for boards.
 bool is_lowercase_uuid(std::string_view s);
 
+// A Twin API property name: ^[A-Za-z_][A-Za-z0-9_]{0,63}$.
+bool is_s4t_property_name(std::string_view s);
+
 // Seconds since the Unix epoch, or nothing if `s` is not RFC 3339.
 std::optional<std::int64_t> rfc3339_to_unix(std::string_view s);
 
@@ -45,14 +48,16 @@ std::optional<std::int64_t> rfc3339_to_unix(std::string_view s);
 std::string s4t_short_id_path(const MarkerId& marker); // /twin/by-short-id/{site_id}/{tag_id}
 std::string s4t_status_path(std::string_view uuid);    // /twin/{uuid}/status
 std::string s4t_desired_path(std::string_view uuid);   // /twin/{uuid}/desired
-std::string s4t_health_path();                         // /health
-std::string keystone_tokens_path();                    // /auth/tokens
+std::string s4t_desired_property_path(std::string_view uuid,
+                                      std::string_view property); // /twin/{uuid}/desired/{property}
+std::string s4t_health_path();                                    // /health
+std::string keystone_tokens_path();                               // /auth/tokens
 
 // The password-method login body with a project scope. It contains the
 // password: never log it.
 std::string serialize_keystone_login(const KeystoneCredentials& credentials);
 
-// The flat `POST /twin/{uuid}/desired` body (draft, docs/api-s4t.md 6).
+// The `POST /twin/{uuid}/desired` body: `{"properties": {...}}`.
 std::string serialize_desired(const std::vector<std::pair<std::string, FieldValue>>& values);
 
 // `{"short_id", "room", "uuid", "name"}`; short_id and room must echo the request.
@@ -65,18 +70,34 @@ std::expected<MarkerBinding, std::string> parse_s4t_short_id(std::string_view bo
 std::expected<Device, std::string> parse_twin_status(std::string_view body, std::string_view requested_uuid,
                                                      const S4tActionProfiles& presets);
 
-// `{"status": "ok"}` (draft).
+// `{"ok": true, ...}`; the counters are ignored.
 std::expected<ServiceHealth, std::string> parse_s4t_health(std::string_view body);
 
 // The body of a 201 from `POST /v3/auth/tokens`.
 std::expected<LoginResult, std::string> parse_keystone_login(std::string_view body);
 
-// `POST /twin/{uuid}/desired` answers with the status body (draft).
+// `POST /twin/{uuid}/desired`: `{"ok": true, "correlation_id", "properties"}`.
+// Always Accepted: the device confirms the values later.
 std::expected<ActionResult, std::string> parse_desired_result(std::string_view body,
                                                               const ActionInvocation& requested);
+
+// `DELETE /twin/{uuid}/desired/{property}`: `{"ok": true, "correlation_id",
+// "property"}`, where property echoes the request. Completed.
+std::expected<ActionResult, std::string> parse_clear_result(std::string_view body,
+                                                            const ActionInvocation& requested);
 
 // The message of a Twin API error (`{"error": "..."}`) or a Keystone error
 // (`{"error": {"code", "title", "message"}}`), truncated to 256 code points.
 std::optional<std::string> parse_s4t_error(std::string_view body);
+
+// A 422 refusal: `{"error": "refused", "details": {"<property>": "<reason>"}}`.
+struct S4tRefusal {
+    std::string message; // "Refused: <first property> <reason>", for the HUD.
+    std::string detail;  // Every "<property>: <reason>", for the log.
+};
+std::optional<S4tRefusal> parse_s4t_refusal(std::string_view body);
+
+// The `detail` string some 502 answers carry, for the log only.
+std::optional<std::string> parse_s4t_error_detail(std::string_view body);
 
 } // namespace btxr

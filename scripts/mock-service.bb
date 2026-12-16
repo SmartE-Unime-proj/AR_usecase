@@ -9,10 +9,14 @@
 ;;     POST /mock/revoke-all  mock only: invalidates every issued token
 ;;   Twin API on --port (default 8892); tokens go in X-Auth-Token and expire
 ;;   after --token-ttl seconds:
-;;     GET  /health                           no token needed
-;;     GET  /twin/by-short-id/{room}/{id}     short ID -> uuid
-;;     GET  /twin/{uuid}/status               reported, desired, property states
-;;     POST /twin/{uuid}/desired              sets allowed properties (draft shape)
+;;     GET    /health                           no token needed; counters
+;;     GET    /twin/by-short-id/{room}/{id}     short ID -> uuid (draft: not in
+;;                                              the real service yet)
+;;     GET    /twin/{uuid}/status               reported, desired, property states
+;;     POST   /twin/{uuid}/desired              {"properties": {...}}; all or
+;;                                              nothing, 422 with details, 409 if
+;;                                              the device never reported
+;;     DELETE /twin/{uuid}/desired/{property}   withdraws one desired value
 ;;   Per-twin "_mock": desired_age_s, converge_ms (reported follows desired
 ;;   after that delay; absent means never), delay_ms, raw.
 ;;   Run the client with config/beasttagxr.mock.json.
@@ -358,23 +362,28 @@
              (:desired twin)))
 
 (defn twin-properties [twin now]
-  (vec (for [[prop desired] (:desired twin)]
+  (vec (for [[prop desired] (sort-by (comp name key) (:desired twin))]
          (let [has-reported (contains? (:reported twin) prop)
                reported (get-in twin [:reported prop])
                converged (and has-reported (same-value? reported desired))
                seconds (/ (- now (get-in twin [:set-at prop] now)) 1000.0)]
-           (cond-> {:property (name prop)
-                    :desired desired
-                    :reported reported
-                    :has_reported has-reported
-                    :state (cond converged "converged"
-                                 (<= seconds (:confirm_timeout twin 60)) "pending"
-                                 :else "unconfirmed")}
-             (not converged) (assoc :pending_seconds (/ (Math/round (* seconds 10.0)) 10.0)))))))
+           {:property (name prop)
+            :desired desired
+            :reported reported
+            :has_reported has-reported
+            :state (cond converged "converged"
+                         (<= seconds (:confirm_timeout twin 60)) "pending"
+                         :else "unconfirmed")
+            :pending_seconds (when-not converged (/ (Math/round (* seconds 10.0)) 10.0))}))))
 
-(defn twin-status-body [twin now]
-  (-> (select-keys twin [:uuid :name :board_type :profile :revision :reported :desired :allowed
-                         :can_write :confirm_timeout])
+(defn twin-status-body
+  "Every top-level field is always present; some may be null."
+  [twin now]
+  (-> (merge {:name nil :board_type nil :profile nil :revision nil :reported {} :desired {} :allowed {}
+              :can_write false :confirm_timeout 60.0}
+             (select-keys twin [:uuid :name :board_type :profile :revision :reported :desired :allowed
+                                :can_write :confirm_timeout]))
+      (update :confirm_timeout double)
       (assoc :properties (twin-properties twin now))))
 
 (defn current-twin
@@ -395,48 +404,98 @@
         (json-response 200 (twin-status-body twin (System/currentTimeMillis)))))
     (s4t-error 404 "board has no twin")))
 
+(def property-re #"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
 (defn value-problem
-  "Why value does not satisfy the allowlist rule, or nil."
+  "Why value does not satisfy the allowlist rule, or nil. A boolean is never
+  accepted as a number."
   [rule value]
   (let [type-ok (case (:type rule)
-                  "integer" (integer? value)
-                  "number" (number? value)
+                  "integer" (and (integer? value) (not (boolean? value)))
+                  "number" (and (number? value) (not (boolean? value)))
                   "boolean" (boolean? value)
                   "string" (string? value)
                   false)]
     (cond
-      (nil? rule) "not in the allowlist"
+      (nil? rule) "not allowed on this board"
       (not type-ok) (str "must be of type " (:type rule))
-      (and (number? value) (:min rule) (< value (:min rule))) (str "below minimum " (:min rule))
-      (and (number? value) (:max rule) (> value (:max rule))) (str "above maximum " (:max rule))
+      (and (number? value) (:min rule) (< value (:min rule))) (str "must be at least " (:min rule))
+      (and (number? value) (:max rule) (> value (:max rule))) (str "must be at most " (:max rule))
+      (and (:enum rule) (not (some #(same-value? % value) (:enum rule))))
+      (str "must be one of " (str/join ", " (:enum rule)))
+      (and (string? value) (> (count value) (:max_length rule 256)))
+      (str "must be at most " (:max_length rule 256) " characters")
       :else nil)))
 
+(defn correlation-id [] (str (java.util.UUID/randomUUID)))
+
+(defn write-check
+  "The error response for a write to this twin, or nil."
+  [twin]
+  (cond
+    (nil? twin) (s4t-error 404 "board has no twin")
+    (not (:can_write twin)) (s4t-error 403 "token lacks a write role")))
+
 (defn desired-response
-  "POST /twin/{uuid}/desired (draft shape): a flat object of properties."
+  "POST /twin/{uuid}/desired: {\"properties\": {...}}, all or nothing."
   [uuid raw-body]
-  (let [body (try (json/parse-string raw-body true) (catch Exception _ ::invalid))
+  (let [body (when (and raw-body (<= (count raw-body) 65536))
+               (try (json/parse-string raw-body) (catch Exception _ nil)))
+        props (get body "properties")
         twin (current-twin uuid)]
     (cond
-      (nil? twin) (s4t-error 404 "board has no twin")
-      (not (and (map? body) (seq body))) (s4t-error 400 "body must be a non-empty JSON object")
-      (not (:can_write twin)) (s4t-error 403 "not allowed to write this twin")
+      (not (and (map? body) (map? props) (seq props))) (s4t-error 400 "body must be {\"properties\": {...}}")
+      (some #(not (re-matches property-re %)) (keys props)) (s4t-error 400 "invalid property name")
+      (write-check twin) (write-check twin)
+      (empty? (:reported twin)) (s4t-error 409 "device has never reported")
       :else
-      (if-let [problem (some (fn [[prop value]]
-                               (when-let [p (value-problem (get-in twin [:allowed prop]) value)]
-                                 (str "property " (name prop) " " p)))
-                             body)]
-        (s4t-error 400 problem)
-        (let [now (System/currentTimeMillis)
-              k (keyword uuid)
-              twin (get-in (swap! state update-in [:twins k]
-                                  (fn [t]
-                                    (-> t
-                                        (update :desired merge body)
-                                        (update :set-at merge (zipmap (keys body) (repeat now)))
-                                        (update :revision inc))))
-                           [:twins k])]
-          (log "desired" uuid (str/join "," (map name (keys body))) "revision" (:revision twin))
-          (json-response 200 (twin-status-body twin now)))))))
+      (let [problems (into (sorted-map)
+                           (keep (fn [[prop value]]
+                                   (when-let [p (value-problem (get-in twin [:allowed (keyword prop)]) value)]
+                                     [prop p])))
+                           props)]
+        (if (seq problems)
+          (json-response 422 {:error "refused" :details problems})
+          (let [now (System/currentTimeMillis)
+                k (keyword uuid)
+                kprops (update-keys props keyword)
+                twin (get-in (swap! state (fn [s]
+                                            (-> s
+                                                (update :writes inc)
+                                                (update-in [:twins k]
+                                                           #(-> %
+                                                                (update :desired merge kprops)
+                                                                (update :set-at merge
+                                                                        (zipmap (keys kprops) (repeat now)))
+                                                                (update :revision inc))))))
+                             [:twins k])]
+            (log "desired" uuid (str/join "," (keys props)) "revision" (:revision twin))
+            (json-response 200 {:ok true :correlation_id (correlation-id) :properties props})))))))
+
+(defn clear-response
+  "DELETE /twin/{uuid}/desired/{property}: withdraws one desired value."
+  [uuid prop]
+  (let [twin (current-twin uuid)
+        k (keyword uuid)
+        p (keyword prop)]
+    (cond
+      (not (re-matches property-re prop)) (s4t-error 400 "invalid property name")
+      (write-check twin) (write-check twin)
+      (not (contains? (:desired twin) p)) (s4t-error 404 "nothing desired for this property")
+      :else
+      (do (swap! state (fn [s]
+                         (-> s
+                             (update :writes inc)
+                             (update-in [:twins k] #(-> %
+                                                        (update :desired dissoc p)
+                                                        (update :set-at dissoc p)
+                                                        (update :revision inc))))))
+          (log "cleared" uuid prop)
+          (json-response 200 {:ok true :correlation_id (correlation-id) :property prop})))))
+
+(defn health-body []
+  (let [writes (:writes @state 0)]
+    {:ok true :audit_queue true :writes writes :records writes :record_failures 0}))
 
 (def scope-re #"[A-Za-z0-9._-]{1,64}")
 
@@ -444,7 +503,7 @@
   (let [method (:request-method req)
         uri (:uri req)]
     (if (and (= method :get) (= uri "/health"))
-      (json-response 200 {:status "ok"})
+      (json-response 200 (health-body))
       (if-let [problem (token-problem req)]
         (s4t-error 401 problem)
         (if-let [[_ room id] (and (= method :get) (re-matches #"/twin/by-short-id/([^/]+)/([^/]+)" uri))]
@@ -457,11 +516,13 @@
                                         :uuid uuid
                                         :name (get-in @state [:twins (keyword uuid) :name])})
                     (s4t-error 404 "no twin with this short id")))
-          (if-let [[_ uuid action] (re-matches #"/twin/([^/]+)/(status|desired)" uri)]
+          (if-let [[_ uuid action _ prop] (re-matches #"/twin/([^/]+)/(status|desired)(/([^/]+))?" uri)]
             (cond
               (not (re-matches uuid-re uuid)) (s4t-error 400 "invalid uuid")
-              (and (= method :get) (= action "status")) (twin-status-response uuid)
-              (and (= method :post) (= action "desired")) (desired-response uuid (some-> (:body req) slurp))
+              (and (= method :get) (= action "status") (nil? prop)) (twin-status-response uuid)
+              (and (= method :post) (= action "desired") (nil? prop))
+              (desired-response uuid (some-> (:body req) slurp))
+              (and (= method :delete) (= action "desired") prop) (clear-response uuid prop)
               :else (s4t-error 405 "method not allowed"))
             (s4t-error 404 "not found")))))))
 
@@ -488,7 +549,7 @@
 (defn run-s4t [opts data]
   (let [now (System/currentTimeMillis)
         twins (update-vals (:twins data) #(initial-twin now %))]
-    (reset! state {:twins twins :tokens {}})
+    (reset! state {:twins twins :tokens {} :writes 0})
     (http/run-server (logged-handler opts "keystone" #(keystone-route data opts %))
                      {:ip (:host opts) :port (:auth-port opts)})
     (http/run-server (logged-handler opts "twin" #(twin-route data %))

@@ -44,7 +44,7 @@ using HttpOutcome = std::expected<HttpResponse, TransportError>;
 
 enum class ApiRequestKind { ResolveMarker, FetchDevice, Health, InvokeAction, Login };
 
-enum class HttpMethod { Get, Post };
+enum class HttpMethod { Get, Post, Delete };
 
 struct ApiRequest {
     std::uint64_t id = 0;
@@ -65,7 +65,7 @@ struct ProtocolContext {
 // Path relative to network.base_url, or to network.auth_url for Login.
 std::string request_path(const ApiRequest& request, Protocol protocol);
 HttpMethod request_method(const ApiRequest& request);
-// JSON for a POST, empty for a GET and for Login.
+// JSON for a POST, empty for a GET, a DELETE and for Login.
 std::string request_body(const ApiRequest& request, Protocol protocol);
 
 enum class FailureKind {

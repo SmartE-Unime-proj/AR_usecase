@@ -268,6 +268,40 @@ owner's confirmation).
 *Context:* `POST /twin/{uuid}/desired` takes property values, but HUD actions are parameterless (spec 10) and the keyboard has no value entry.
 *Decision:* `network.s4t_actions` maps a twin `profile` to at most four presets, each with an `action_id`, a `label`, a `kind` (default `command`) and a fixed `set` of property values (owner's choice). The parser turns a twin's presets into ordinary `DeviceAction`s, carrying the serialized `set` as an opaque `payload` that the invoker copies into the invocation and the S4T request body sends. A preset is disabled with a reason when the twin is read-only, a property is not in `allowed`, or a value fails the allowlist's type or range. The Twin API has no idempotency or version binding, so a retry after an unknown outcome resends the same values, which is harmless. A successful write reports `Accepted` while the twin is pending, `Done` when it is already in sync.
 
+### D-110 — The Twin API reference replaces the draft (2026-12-16, Accepted)
+*Context:* D-106, D-108 and D-109 were built on a draft description. The S4T team's *Twin API reference*, written from the service's source, now fixes the routes, bodies and errors. It differs from the draft in several places.
+*Decision:* The client follows the reference (`docs/api-s4t.md`):
+- `POST /twin/{uuid}/desired` sends `{"properties": {...}}` and answers `{ok, correlation_id, properties}`, not the status body. The client requires `ok: true`, the correlation id and the properties object, and always reports `Accepted: Waiting for the device`; the device's progress comes from fetching the twin. The correlation id goes into the `action_completed` audit record. This supersedes the last sentence of D-109.
+- `/health` answers `{"ok": true, ...}`; the client requires `ok: true` and ignores the counters.
+- In the status, `revision`, `name`, `board_type`, `profile` and `pending_seconds` may be `null`; a `null` revision is version 0. Every top-level field is always present, so the client requires the ones it reads (`revision`, `reported`, `desired`, `properties`, `allowed`, `can_write`); a body that lacks one is invalid. `confirm_timeout` must be a number when present.
+- Field keys and preset properties follow the service's property names, `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, instead of the field-id pattern of api.md; this supersedes "keys that are not valid field ids are skipped" in D-108.
+- Presets are also checked against `enum` ("Not an allowed value") and `max_length`, 256 by default ("Too long"). A boolean never satisfies a number rule.
+- `Device` gains `converging`, true while any property is `pending`, independent of the summary status (an unconfirmed property hides a pending one in the summary).
+*Consequences:* A server still on the draft shapes is reported as an invalid response. The 422/409 and DELETE parts are D-111 and D-112.
+
+### D-111 — Clear presets (2026-12-16, Accepted)
+*Context:* The Twin API can withdraw a desired value with `DELETE /twin/{uuid}/desired/{property}`. The owner chose to offer that as a preset kind.
+*Decision:* A preset has either `set` or `clear`. `clear` names exactly one property, so one activation is one HTTP request and the invoker's one-request model holds. `DeviceAction` and `ActionInvocation` carry it as `clear_property`; `request_method()` turns it into `HttpMethod::Delete` and `HttpClient::del()` sends it on the GET session (no body; cpr resets the custom method before each GET). A clear preset is enabled when the token may write and the property is in `desired`, otherwise "Nothing to withdraw"; the allowlist is not checked, because the service accepts any property. A `200` is `Done: Withdrawn`. A `404` on a clear is `Done: Nothing to withdraw`, because the outcome the preset wanted already holds; the refresh that follows still shows a twin that has vanished.
+*Consequences:* Clearing several properties takes several presets. The action UI is to be reworked into controls derived from `allowed` (owner's plan), which may replace presets.
+
+### D-112 — Write refusals (2026-12-16, Accepted)
+*Decision:* A `422` body (`{"error": "refused", "details": {property: reason}}`) becomes the HUD message "Refused: <first property> <reason>" (properties in the order the service sent them) and the log detail lists every property. `409` (the device has never reported) is "Device has not reported yet". Both are failed, not retried and not unknown. `503` (audit log down) stays transient like other `5xx`. A `502`'s `detail` string goes into the log detail only.
+
+### D-113 — Short IDs from the configuration (2026-12-16, Accepted)
+*Context:* The Twin API accepts only board UUIDs and has no short IDs yet; a short-ID route will be added later. The owner chose a configured map now, keeping the HTTP lookup for that route.
+*Decision:* `network.s4t_markers` maps `site_id` → tag ID → lowercase board UUID. `DirectoryConfig::static_bindings` holds it, keyed by the full `MarkerId` with the configured family. A mapped marker is bound when it is first wanted, without a request, and its twin is fetched; refresh fetches only the twin. An unmapped marker is looked up with the draft route only when `network.s4t_short_id_lookup` is true; it defaults to false because the route does not exist yet, so an unmapped marker is "Marker not registered" at once, never retried, and Refresh has nothing to request. Tag IDs in the map are decimal strings in 0..999999 without leading zeros.
+*Consequences:* Moving a tag to another board means editing the configuration and restarting. When the service publishes its short-ID route, `s4t_short_id_path()` and `parse_s4t_short_id()` may need adjusting, and the default may flip.
+
+### D-114 — Polling a converging twin (2026-12-16, Accepted)
+*Context:* After a write the reference says to poll the status until the property converges. Device data was otherwise never refreshed automatically (D-091, D-094). The owner chose to poll while a value is pending.
+*Decision:* `DeviceDirectory::poll()` fetches the marker's twin again when authentication is active, the twin is `converging`, no request for it is pending, and `network.s4t_poll_interval_ms` (default 2000, 0 disables, else 500..60000) has passed since its last answer, success or failure. `Application` calls it every frame for the selected marker only, so at most one twin is polled and polling stops when nothing is pending, the twin is only unconfirmed, or the selection moves. Polls are logged at debug level (`refresh_requested`, reason `converging`). A failed poll keeps the previous data (spec 15.6) and waits a full interval.
+*Consequences:* A property that stays `pending` (for example of unknown age after a service restart) is polled for as long as its twin is selected: one request per interval. This is the second periodic request after the health probe, and only for S4T.
+
+### D-115 — Ditto live streams are documented but not used (2026-12-16, Accepted)
+*Context:* An S4T document written for another client (*Connecting a prediction model to Stack4Things*) describes Server-Sent Events and a WebSocket on the Ditto gateway (port 8090) that push every twin change. The owner asked to document them.
+*Decision:* `docs/api-s4t.md` §10 documents both, but the client keeps reading through the Twin API status route with polling (D-114). Spec 13 defers live updates. The streams also authenticate with HTTP basic auth against the gateway's single account, which can change every twin; giving that password to a HUD would bypass the Twin API's allowlist, write roles and audit log. The same document confirms the Keystone login of D-107 (same body, `201`, `X-Subject-Token`, log in again after a `401`).
+*Consequences:* Revisit when the S4T team provides a read-only gateway account and the spec gains a live-update section. The document also lists the 20 `cnc_mill` telemetry fields, more than the 16-field limit, so the HUD shows only the first 16 for such a twin.
+
 ## Actions
 
 ### D-100 — Action menu and input (2026-11-19, Accepted)

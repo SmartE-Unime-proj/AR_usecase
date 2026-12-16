@@ -39,12 +39,15 @@ TransportErrorKind classify(cpr::ErrorCode code, bool too_large) {
     }
 }
 
+enum class Verb { Get, Post, Delete };
+
 } // namespace
 
 struct HttpClient::Impl {
     HttpClientConfig config;
     // GET and POST use separate sessions: cpr keeps a body set on a session
-    // and would send it with a later GET.
+    // and would send it with a later GET. DELETE has no body and shares the
+    // GET session; cpr resets the custom method before each GET.
     cpr::Session get_session;
     cpr::Session post_session;
     std::string body;
@@ -53,7 +56,7 @@ struct HttpClient::Impl {
 
     bool configure(cpr::Session& s, const std::string& token, bool json_body);
     cpr::Header headers(const std::string& token, bool json_body) const;
-    HttpOutcome perform(cpr::Session& s, std::string_view path, const std::atomic<bool>& cancel, bool post);
+    HttpOutcome perform(cpr::Session& s, std::string_view path, const std::atomic<bool>& cancel, Verb verb);
 };
 
 cpr::Header HttpClient::Impl::headers(const std::string& token, bool json_body) const {
@@ -116,12 +119,12 @@ bool HttpClient::Impl::configure(cpr::Session& s, const std::string& token, bool
 }
 
 HttpOutcome HttpClient::Impl::perform(cpr::Session& s, std::string_view path,
-                                      const std::atomic<bool>& cancel_flag, bool post) {
+                                      const std::atomic<bool>& cancel_flag, Verb verb) {
     body.clear();
     too_large = false;
     cancel = &cancel_flag;
     s.SetUrl(cpr::Url{config.endpoint.url(path)});
-    const cpr::Response r = post ? s.Post() : s.Get();
+    const cpr::Response r = verb == Verb::Post ? s.Post() : verb == Verb::Delete ? s.Delete() : s.Get();
     cancel = nullptr;
     if (r.error.code != cpr::ErrorCode::OK) {
         return std::unexpected(TransportError{classify(r.error.code, too_large), r.error.message});
@@ -150,12 +153,16 @@ HttpClient::HttpClient(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 HttpClient::~HttpClient() = default;
 
 HttpOutcome HttpClient::get(std::string_view path, const std::atomic<bool>& cancel) {
-    return impl_->perform(impl_->get_session, path, cancel, false);
+    return impl_->perform(impl_->get_session, path, cancel, Verb::Get);
+}
+
+HttpOutcome HttpClient::del(std::string_view path, const std::atomic<bool>& cancel) {
+    return impl_->perform(impl_->get_session, path, cancel, Verb::Delete);
 }
 
 HttpOutcome HttpClient::post(std::string_view path, std::string json_body, const std::atomic<bool>& cancel) {
     impl_->post_session.SetBody(cpr::Body{std::move(json_body)});
-    HttpOutcome outcome = impl_->perform(impl_->post_session, path, cancel, true);
+    HttpOutcome outcome = impl_->perform(impl_->post_session, path, cancel, Verb::Post);
     // A login body holds the password: do not keep it in the session.
     impl_->post_session.SetBody(cpr::Body{});
     return outcome;

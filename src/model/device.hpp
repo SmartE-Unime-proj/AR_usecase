@@ -60,8 +60,10 @@ struct DeviceAction {
     bool enabled = false;
     std::optional<std::string> disabled_reason;
     std::int64_t expected_device_version = 0;
-    // S4T only: the JSON body of `POST /twin/{uuid}/desired` (D-109).
+    // S4T only: the JSON body of `POST /twin/{uuid}/desired` (D-109), or the
+    // property a clear preset withdraws with a DELETE.
     std::string payload;
+    std::optional<std::string> clear_property = std::nullopt;
 };
 
 struct Device {
@@ -72,6 +74,8 @@ struct Device {
     std::vector<DeviceField> fields;
     std::optional<std::string> updated_at; // RFC 3339, as received.
     std::vector<DeviceAction> actions;
+    // S4T: a desired value is still pending, so the twin is worth polling.
+    bool converging = false;
 };
 
 } // namespace btxr
