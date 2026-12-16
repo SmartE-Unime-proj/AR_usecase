@@ -9,11 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The S4T client now follows the S4T team's Twin API reference
+  (`docs/api-s4t.md`, D-110): writes send `{"properties": {...}}` and are
+  reported as "Accepted: Waiting for the device"; refusals (`422`) show
+  "Refused: <property> <reason>"; a device that has never reported (`409`)
+  shows "Device has not reported yet"; `/health` expects `{"ok": true}`;
+  `null` revisions, names and profiles are accepted; property names may have
+  capitals and a leading underscore; presets are also checked against `enum`
+  and `max_length`. The service's `correlation_id` is in the audit log.
+- S4T markers no longer need a lookup route: map tags to board UUIDs in
+  `network.s4t_markers` (D-113). The draft short-ID lookup is off unless
+  `network.s4t_short_id_lookup` is true.
+
 - The default device-service protocol is now S4T. Configurations for the
   original service need `"network": {"protocol": "btxr"}` (D-106).
 
 ### Added
 
+- S4T clear presets: `{"clear": "<property>"}` withdraws a desired value with
+  `DELETE /twin/{uuid}/desired/{property}` (D-111).
+- While the selected twin has a pending value, the HUD polls it every
+  `network.s4t_poll_interval_ms` (default 2 s) until it settles (D-114).
 - S4T backend support, now the default protocol (`network.protocol`,
   `docs/api-s4t.md`, D-106 to D-109):
   - Keystone password login with `BEASTTAGXR_USERNAME` and

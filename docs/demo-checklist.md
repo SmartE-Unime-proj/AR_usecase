@@ -139,7 +139,7 @@ otherwise, run
 - [ ] The real service answers `GET /health`; the dot is green
 - [ ] A redirecting endpoint is reported as "Redirect rejected" and is not followed
 
-## S4T backend (D-106 to D-109)
+## S4T backend (D-106 to D-114)
 
 Start the S4T mock: `scripts/mock-service.bb` (Keystone on 5001, Twin API on
 8892). Unless stated otherwise, run
@@ -158,20 +158,30 @@ Start the S4T mock: `scripts/mock-service.bb` (Keystone on 5001, Twin API on
 
 ### Twins
 
-- [ ] Tag 0 (cnc-mill-01): blue ring, status "Pending", "Spindle speed setpoint rpm 1500 -> 1800 rpm"; after about 30 s and `R`, "1800 rpm" and a green ring "In sync"
+- [ ] `network_ready` logs `mapped_markers` 4 and `short_id_lookup` true
+- [ ] Tag 0 (cnc-mill-01): blue ring, status "Pending", "Spindle speed setpoint rpm 1500 -> 1800 rpm"; the mock logs no `by-short-id` request for tags 0–3
+- [ ] Keep tag 0 selected: the mock logs a `/status` request about every 2 s; after about 30 s "1800 rpm" and a green ring "In sync" appear without `R`, and the requests stop
+- [ ] Select another tag while tag 0 is pending: polling of tag 0 stops
 - [ ] Tag 3 resolves to the same twin; the mock logs one `/status` request for both
 - [ ] Tag 1 (printer-3d): green, "In sync"
 - [ ] Tag 2 (compressor): amber ring, "Unconfirmed", "Pressure bar 6.5 -> 8 bar"
 - [ ] Tag 7 (notice-board): read-only; its preset is disabled with "Read-only twin"
-- [ ] Tag 4: "Unavailable", reason "no twin with this short id"
+- [ ] Tag 4: "Unavailable", reason "no twin with this short id" (looked up: tag 4 is not mapped)
 - [ ] Tag 5: loading, then "Service timed out"; tag 6: "Invalid service response"
+- [ ] Tag 8 (cnc-mill-02, never reported, `null` revision): no fields, "In sync"; "Coolant off" and "Spindle 900 rpm" are enabled, "Manual mode" shows "Not allowed: mode" and "Withdraw speed" "Nothing to withdraw"
+- [ ] With `"s4t_short_id_lookup": false`: tag 4 shows "Marker not registered" at once and the mock logs no lookup; `R` does nothing
 
 ### Actions
 
-- [ ] Tag 0, "Coolant off": `Accepted: Pending`, then after `R` a few seconds later "Coolant on No" and "In sync" again (unless the spindle is still pending)
-- [ ] Tag 0, "Spindle 3500 rpm" is disabled with "Out of range: spindle_speed_setpoint_rpm"
-- [ ] Tag 2, "Stop": accepted; the property shows `Yes -> No` and never converges (the mock has no convergence for it)
-- [ ] The audit log's `subject` is `glasses`
+- [ ] Tag 0, "Coolant off": `Accepted: Waiting for the device`; "Coolant on Yes -> No" while pending, then "No" after about 3 s without `R` (the spindle may still be pending)
+- [ ] Tag 0, "Manual mode": "Mode auto -> manual", then "manual" after about 4 s
+- [ ] Tag 0, "Withdraw speed" while the speed is pending: `Done: Withdrawn`; the arrow disappears and "Withdraw speed" becomes disabled with "Nothing to withdraw"
+- [ ] Tag 1, "Nozzle 300 C" is disabled with "Out of range: nozzle_temp_c"
+- [ ] Tag 1, "Withdraw fan": `Done: Withdrawn`
+- [ ] Tag 8, "Coolant off": red "Failed: Device has not reported yet"
+- [ ] Tag 2, "Stop": accepted; the property shows `Yes -> No` and never converges (the mock has no convergence for it); the ring stays amber and polling continues only while "Stop" is pending (about 60 s)
+- [ ] A refusal: `curl` a `POST /desired` with `{"properties": {"spindle_speed_setpoint_rpm": 5000}}` returns `422` with `details`; the client never sends it because the preset would be disabled
+- [ ] The audit log's `subject` is `glasses` and `action_completed` has a `correlation_id`
 
 ## Phase 3: mock actions
 

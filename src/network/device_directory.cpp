@@ -35,9 +35,10 @@ DeviceView unavailable(std::string reason, std::string device_id = {}) {
 } // namespace
 
 DeviceDirectory::DeviceDirectory(DirectoryConfig config, bool token_present)
-    : config_(config), auth_(!token_present          ? AuthState::Missing
-                             : config.reauthenticate ? AuthState::Authenticating
-                                                     : AuthState::Active) {}
+    // config_ is declared, and so initialized, before auth_.
+    : config_(std::move(config)), auth_(!token_present           ? AuthState::Missing
+                                        : config_.reauthenticate ? AuthState::Authenticating
+                                                                 : AuthState::Active) {}
 
 void DeviceDirectory::clear() {
     bindings_.clear();
@@ -69,6 +70,24 @@ void DeviceDirectory::forget(const ApiResult& result) {
     } else {
         devices_.erase(it);
     }
+}
+
+void DeviceDirectory::bind(const MarkerId& marker, BindingEntry& entry, TimePoint now) {
+    if (auto it = config_.static_bindings.find(marker); it != config_.static_bindings.end()) {
+        entry.device_id = it->second;
+        touch_device(marker, it->second, now);
+        return;
+    }
+    if (config_.lookup_unmapped) {
+        resolve(marker, entry);
+        return;
+    }
+    ApiFailure f;
+    f.kind = FailureKind::NotFound;
+    f.message = "Marker not registered";
+    f.detail = "not in network.s4t_markers";
+    entry.failure = std::move(f);
+    entry.failed_at = now;
 }
 
 void DeviceDirectory::resolve(const MarkerId& marker, BindingEntry& entry) {
@@ -108,7 +127,7 @@ void DeviceDirectory::want(const MarkerId& marker, TimePoint now) {
     BindingEntry& b = it->second;
     b.last_used = now;
     if (inserted) {
-        resolve(marker, b);
+        bind(marker, b, now);
         evict_lru(bindings_, config_.max_entries);
         return;
     }
@@ -142,6 +161,9 @@ bool DeviceDirectory::refresh(const MarkerId& marker, TimePoint now) {
         return true;
     }
     if (!b.device_id) {
+        if (!config_.lookup_unmapped) {
+            return false;
+        }
         resolve(marker, b);
         return true;
     }
@@ -149,6 +171,31 @@ bool DeviceDirectory::refresh(const MarkerId& marker, TimePoint now) {
     if (d.pending == 0) {
         fetch(marker, *b.device_id, d);
     }
+    return true;
+}
+
+bool DeviceDirectory::poll(const MarkerId& marker, TimePoint now) {
+    if (auth_ != AuthState::Active || config_.poll_interval <= Millis{0}) {
+        return false;
+    }
+    auto b = bindings_.find(marker);
+    const std::string* device_id =
+        b != bindings_.end() && b->second.device_id ? &*b->second.device_id : nullptr;
+    if (!device_id) {
+        return false;
+    }
+    auto d = devices_.find(*device_id);
+    if (d == devices_.end()) {
+        return false;
+    }
+    DeviceEntry& entry = d->second;
+    const Device* device = entry.device ? &*entry.device : nullptr;
+    if (entry.pending != 0 || !device || !device->converging ||
+        now - entry.answered_at < config_.poll_interval) {
+        return false;
+    }
+    entry.last_used = now;
+    fetch(marker, *device_id, entry);
     return true;
 }
 
@@ -211,6 +258,7 @@ DirectoryUpdate DeviceDirectory::apply(const ApiResult& result, TimePoint now) {
     }
     DeviceEntry& d = it->second;
     d.pending = 0;
+    d.answered_at = now;
     if (const auto* device = std::get_if<Device>(&result.outcome)) {
         d.device = *device;
         d.failure.reset();

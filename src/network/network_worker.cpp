@@ -63,9 +63,18 @@ void NetworkWorker::run() {
 
 ApiResult NetworkWorker::perform(const ApiRequest& request) {
     const std::string path = request_path(request, context_.protocol);
-    const HttpOutcome outcome = request_method(request) == HttpMethod::Post
-                                    ? client_->post(path, request_body(request, context_.protocol), stop_)
-                                    : client_->get(path, stop_);
+    HttpOutcome outcome;
+    switch (request_method(request)) {
+    case HttpMethod::Post:
+        outcome = client_->post(path, request_body(request, context_.protocol), stop_);
+        break;
+    case HttpMethod::Delete:
+        outcome = client_->del(path, stop_);
+        break;
+    case HttpMethod::Get:
+        outcome = client_->get(path, stop_);
+        break;
+    }
     return interpret_response(request, outcome, context_);
 }
 

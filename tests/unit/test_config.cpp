@@ -325,4 +325,90 @@ TEST_CASE("S4T action presets") {
         {"action_id": "a", "label": "x", "set": {"a": 1}}, {"action_id": "b", "label": "x", "set": {"a": 1}},
         {"action_id": "c", "label": "x", "set": {"a": 1}}, {"action_id": "d", "label": "x", "set": {"a": 1}},
         {"action_id": "e", "label": "x", "set": {"a": 1}}]}}})")); // More than four.
+    // Property names follow the Twin API: capitals and a leading underscore, no dots.
+    CHECK_FALSE(rejects(
+        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"Axis_X": 1, "_y": 2}}]}}})"));
+    CHECK(rejects(
+        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "set": {"fan.on": true}}]}}})"));
+}
+
+TEST_CASE("S4T marker map, lookup and polling") {
+    Config defaults;
+    CHECK(defaults.network.s4t_markers.empty());
+    CHECK_FALSE(defaults.network.s4t_short_id_lookup);
+    CHECK(defaults.network.s4t_poll_interval_ms == 2000);
+
+    Config c;
+    auto r = apply_json_config(c, R"({"network": {
+        "s4t_markers": {"building-a": {"0": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13",
+                                       "12": "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60"},
+                        "building-b": {}},
+        "s4t_short_id_lookup": true, "s4t_poll_interval_ms": 0}})");
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+    REQUIRE(c.network.s4t_markers.contains("building-a"));
+    CHECK(c.network.s4t_markers.at("building-a").at(0) == "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13");
+    CHECK(c.network.s4t_markers.at("building-a").at(12) == "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60");
+    CHECK(c.network.s4t_short_id_lookup);
+    CHECK(c.network.s4t_poll_interval_ms == 0);
+    CHECK(validate(c).has_value());
+    const std::string printed = to_json(c);
+    CHECK(printed.find(R"("12": "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60")") != std::string::npos);
+    CHECK(printed.find(R"("s4t_short_id_lookup": true)") != std::string::npos);
+
+    // The printed configuration reads back to the same map.
+    Config again;
+    REQUIRE(apply_json_config(again, printed).has_value());
+    CHECK(again.network.s4t_markers == c.network.s4t_markers);
+
+    auto rejects = [](const char* json) {
+        Config x;
+        return !apply_json_config(x, json).has_value();
+    };
+    CHECK(rejects(R"({"network": {"s4t_markers": {"a": {"x": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13"}}}})"));
+    CHECK(rejects(R"({"network": {"s4t_markers": {"a": {"-1": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13"}}}})"));
+    CHECK(rejects(R"({"network": {"s4t_markers": {"a": {"01": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13"}}}})"));
+    CHECK(rejects(
+        R"({"network": {"s4t_markers": {"a": {"1000000": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13"}}}})"));
+    CHECK(rejects(R"({"network": {"s4t_markers": {"a": {"1": "3F8A1C52-7D0E-4B6A-9E21-5C4D8B7A0F13"}}}})"));
+    CHECK(rejects(R"({"network": {"s4t_markers": {"a": {"1": "cnc-mill-01"}}}})"));
+    CHECK(rejects(R"({"network": {"s4t_markers": {"bad site": {}}}})"));
+    CHECK(rejects(R"({"network": {"s4t_markers": {"a": ["x"]}}})"));
+
+    auto invalid = [](int interval) {
+        Config x;
+        x.network.s4t_poll_interval_ms = interval;
+        return !validate(x).has_value();
+    };
+    CHECK_FALSE(invalid(0));
+    CHECK_FALSE(invalid(500));
+    CHECK_FALSE(invalid(60000));
+    CHECK(invalid(499));
+    CHECK(invalid(60001));
+    CHECK(invalid(-1));
+}
+
+TEST_CASE("S4T clear presets") {
+    Config c;
+    auto r = apply_json_config(c, R"({"network": {"s4t_actions": {"cnc_mill": [
+        {"action_id": "rpm.withdraw", "label": "Withdraw speed", "clear": "spindle_speed_setpoint_rpm"}]}}})");
+    REQUIRE(r.has_value());
+    const auto& p = c.network.s4t_actions.at("cnc_mill").at(0);
+    CHECK(p.clear == "spindle_speed_setpoint_rpm");
+    CHECK(p.set.empty());
+    CHECK(to_json(c).find(R"("clear": "spindle_speed_setpoint_rpm")") != std::string::npos);
+    CHECK(to_json(c).find(R"("set")") == std::string::npos);
+
+    auto rejects = [](const char* json) {
+        Config x;
+        return !apply_json_config(x, json).has_value();
+    };
+    // Exactly one of set and clear; clear names one valid property.
+    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x"}]}}})"));
+    CHECK(rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x",
+        "set": {"a": 1}, "clear": "a"}]}}})"));
+    CHECK(
+        rejects(R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "clear": "1a"}]}}})"));
+    CHECK(rejects(
+        R"({"network": {"s4t_actions": {"p": [{"action_id": "a", "label": "x", "clear": ["a"]}]}}})"));
 }

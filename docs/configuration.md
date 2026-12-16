@@ -71,7 +71,10 @@ complete file.
 | `network.keystone.project` | `""` | s4t only: project to scope the token to. Required when credentials are set |
 | `network.keystone.project_domain` | `"Default"` | s4t only |
 | `network.keystone.relogin_margin_s` | 60 | s4t only: renew the token this long before it expires (at most half its lifetime), 0..3600 |
-| `network.s4t_actions` | `{}` | s4t only: twin profile → up to four action presets `{"action_id", "label", "kind", "set": {property: value}}` (D-109). `kind` is `command` (default) or `acknowledge`; values are booleans, numbers or strings |
+| `network.s4t_actions` | `{}` | s4t only: twin profile → up to four action presets `{"action_id", "label", "kind", "set": {property: value}}` (D-109) or `{"action_id", "label", "kind", "clear": "property"}` (D-111). `kind` is `command` (default) or `acknowledge`; values are booleans, numbers or strings; property names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. A preset has exactly one of `set` and `clear` |
+| `network.s4t_markers` | `{}` | s4t only: `site_id` → tag ID → lowercase board UUID, for example `{"building-a": {"0": "3f8a1c52-…"}}`. Mapped markers are bound without a request (D-113). Tag IDs are decimal strings in 0..999999 |
+| `network.s4t_short_id_lookup` | `false` | s4t only: look unmapped markers up with the draft `GET /twin/by-short-id/{site_id}/{tag_id}` ([S4T](api-s4t.md) §4). When false they show "Marker not registered" without a request |
+| `network.s4t_poll_interval_ms` | 2000 | s4t only: while the selected twin has a pending desired value, fetch it again this often until it settles (D-114). 0 disables polling; otherwise 500..60000 |
 | `network.request_timeout_ms` | 3000 | Total time per request, 1..30000 |
 | `network.health_interval_ms` | 10000 | Period of the `GET /health` probe that colors the status dot, 1000..600000. btxr: no probes without a token or after a `401`. s4t: the endpoint needs no token and is always probed |
 | `network.maximum_response_bytes` | 65536 | Larger responses are aborted, 1..65536 |

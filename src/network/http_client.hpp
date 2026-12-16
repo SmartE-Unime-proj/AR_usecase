@@ -47,6 +47,9 @@ public:
     // Blocking POST of a JSON body (docs/api.md 6). Same rules as get().
     HttpOutcome post(std::string_view path, std::string json_body, const std::atomic<bool>& cancel);
 
+    // Blocking DELETE without a body (docs/api-s4t.md 6). Same rules as get().
+    HttpOutcome del(std::string_view path, const std::atomic<bool>& cancel);
+
     // Replaces the token sent with every later request. Same thread as get().
     void set_token(const std::string& token);
 

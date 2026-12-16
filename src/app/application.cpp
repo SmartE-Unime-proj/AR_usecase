@@ -111,7 +111,18 @@ void log_mapping(std::string_view event, const MappingConfig& m) {
 
 DirectoryConfig directory_config(const Config& c) {
     DirectoryConfig d;
-    d.reauthenticate = c.network.protocol == Protocol::S4t;
+    if (c.network.protocol != Protocol::S4t) {
+        return d;
+    }
+    d.reauthenticate = true;
+    // Short IDs come from the configuration until the service has them (D-113).
+    for (const auto& [site, tags] : c.network.s4t_markers) {
+        for (const auto& [tag, uuid] : tags) {
+            d.static_bindings[MarkerId{site, c.detection.family, tag}] = uuid;
+        }
+    }
+    d.lookup_unmapped = c.network.s4t_short_id_lookup;
+    d.poll_interval = Millis{c.network.s4t_poll_interval_ms};
     return d;
 }
 
@@ -280,7 +291,9 @@ bool Application::start_network() {
                {"auth_url", keystone() ? config_.network.auth_url : ""},
                {"development_mode", config_.network.development_mode},
                {"verify_certificate", config_.network.verify_certificate},
-               {"request_timeout_ms", config_.network.request_timeout_ms}});
+               {"request_timeout_ms", config_.network.request_timeout_ms},
+               {"mapped_markers", keystone() ? directory_config(config_).static_bindings.size() : 0},
+               {"short_id_lookup", keystone() && config_.network.s4t_short_id_lookup}});
     return true;
 }
 
@@ -546,6 +559,15 @@ void Application::sync_devices(TimePoint now) {
     for (const Track* t : tracker_.confirmed_tracks()) {
         directory_.want(t->id, now);
     }
+    // Follows a change on the selected twin until it settles (D-114).
+    if (const std::optional<MarkerId>& selected = selection_.state().selected;
+        selected && directory_.poll(*selected, now)) {
+        log::debug("network", "refresh_requested",
+                   {{"site_id", selected->site_id},
+                    {"family", selected->family},
+                    {"tag_id", selected->tag_id},
+                    {"reason", "converging"}});
+    }
     submit_requests(now);
 }
 
@@ -695,6 +717,7 @@ void Application::handle_action_result(const ApiResult& result, TimePoint now) {
         return;
     }
     const ApiFailure* f = result.failure();
+    const auto* done = std::get_if<ActionResult>(&result.outcome);
     const ActionInvocation& inv = c->invocation;
     log::write(c->state == InvocationState::Succeeded ? log::Level::Info : log::Level::Warn, "action",
                "action_completed",
@@ -713,7 +736,9 @@ void Application::handle_action_result(const ApiResult& result, TimePoint now) {
                 {"outcome", to_string(c->state)},
                 {"http_status", f ? f->http_status : result.http_status},
                 {"error_code", f ? f->error_code : ""},
-                {"correlation_id", f ? f->correlation_id : ""},
+                {"correlation_id", f      ? f->correlation_id
+                                   : done ? done->correlation_id
+                                          : ""},
                 {"failure", f ? to_string(f->kind) : ""},
                 {"detail", f ? f->detail : ""},
                 {"device_version", c->device_version},

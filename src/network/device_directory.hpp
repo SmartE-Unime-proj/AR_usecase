@@ -37,6 +37,13 @@ struct DirectoryConfig {
     // S4T (D-107): a 401 starts a new login instead of rejecting the session.
     // The AuthSession owns the decision and reports it through set_auth().
     bool reauthenticate = false;
+    // S4T (D-113): markers bound to a twin without a request.
+    std::unordered_map<MarkerId, std::string, MarkerIdHash> static_bindings;
+    // Whether other markers are resolved with a request. Without it they are
+    // "Marker not registered".
+    bool lookup_unmapped = true;
+    // S4T (D-114): how often poll() fetches a converging twin; 0 disables it.
+    Millis poll_interval{0};
 };
 
 struct DirectoryUpdate {
@@ -66,6 +73,11 @@ public:
     // again if it failed. Returns false if nothing can be requested.
     bool refresh(const MarkerId& marker, TimePoint now);
 
+    // Fetches the marker's twin again when it is converging, no request is
+    // pending, and poll_interval has passed since the last answer. Returns
+    // whether a request was queued.
+    bool poll(const MarkerId& marker, TimePoint now);
+
     // Requests queued since the last call, in order.
     std::vector<ApiRequest> take_requests();
 
@@ -91,8 +103,11 @@ private:
         TimePoint failed_at{};
         std::uint64_t pending = 0;
         TimePoint last_used{};
+        TimePoint answered_at{}; // Last result, success or failure.
     };
 
+    // Binds a new marker: from the static map, with a request, or as not registered.
+    void bind(const MarkerId& marker, BindingEntry& entry, TimePoint now);
     void resolve(const MarkerId& marker, BindingEntry& entry);
     void fetch(const MarkerId& marker, const std::string& device_id, DeviceEntry& entry);
     // Marks the device as used, creating and requesting it if it is unknown.

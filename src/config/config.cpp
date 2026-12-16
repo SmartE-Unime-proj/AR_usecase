@@ -4,9 +4,11 @@
 #include "model/marker_id.hpp"
 #include "network/api_schema.hpp"
 #include "network/endpoint.hpp"
+#include "network/s4t_schema.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -174,7 +176,7 @@ FieldValue preset_value(const json& v, const std::string& path) {
 }
 
 S4tActionPreset read_preset(const Reader& r) {
-    r.check_keys({"action_id", "label", "kind", "set"});
+    r.check_keys({"action_id", "label", "kind", "set", "clear"});
     S4tActionPreset a;
     std::string kind = "command";
     r.read("action_id", a.action_id);
@@ -196,13 +198,26 @@ S4tActionPreset read_preset(const Reader& r) {
         throw ConfigError{r.key_path("kind") + " must be \"command\" or \"acknowledge\""};
     }
     const json* set = r.value("set");
+    const json* clear = r.value("clear");
+    if (set && clear) {
+        throw ConfigError{r.key_path("clear") + " and set are mutually exclusive"};
+    }
+    if (clear) {
+        // Withdraws one desired value (D-111).
+        if (!clear->is_string() || !is_s4t_property_name(clear->get<std::string>())) {
+            throw ConfigError{r.key_path("clear") +
+                              " must be a property name matching [A-Za-z_][A-Za-z0-9_]{0,63}"};
+        }
+        a.clear = clear->get<std::string>();
+        return a;
+    }
     if (!set || !set->is_object() || set->empty()) {
         throw ConfigError{r.key_path("set") + " must be a non-empty object"};
     }
     for (const auto& [property, v] : set->items()) {
         const std::string path = r.key_path("set") + "." + property;
-        if (!is_valid_code(property)) {
-            throw ConfigError{path + ": property names must match [a-z][a-z0-9_.-]{0,63}"};
+        if (!is_s4t_property_name(property)) {
+            throw ConfigError{path + ": property names must match [A-Za-z_][A-Za-z0-9_]{0,63}"};
         }
         a.set.emplace_back(property, preset_value(v, path));
     }
@@ -241,6 +256,57 @@ std::map<std::string, std::vector<S4tActionPreset>> read_s4t_actions(const json&
     return result;
 }
 
+// The largest tag ID accepted in network.s4t_markers; larger than any
+// supported family.
+constexpr int kMaxMarkerTagId = 999999;
+
+// network.s4t_markers: {"<site_id>": {"<tag_id>": "<uuid>"}} (D-113).
+S4tMarkerMap read_s4t_markers(const json& v, const std::string& path) {
+    if (!v.is_object()) {
+        throw ConfigError{path + " must be an object"};
+    }
+    S4tMarkerMap result;
+    for (const auto& [site, tags] : v.items()) {
+        std::string p = path;
+        p.append(".").append(site);
+        if (!is_valid_scope_token(site)) {
+            throw ConfigError{p + ": site ids must match [A-Za-z0-9._-]{1,64}"};
+        }
+        if (!tags.is_object()) {
+            throw ConfigError{p + " must be an object of tag ID -> board UUID"};
+        }
+        auto& site_map = result[site];
+        for (const auto& [id, uuid] : tags.items()) {
+            std::string q = p;
+            q.append(".").append(id);
+            const bool digits = !id.empty() && id.size() <= 6 &&
+                                std::ranges::all_of(id, [](char ch) { return ch >= '0' && ch <= '9'; }) &&
+                                (id.size() == 1 || id[0] != '0');
+            if (!digits) {
+                throw ConfigError{q + ": tag IDs must be decimal integers in 0.." +
+                                  std::to_string(kMaxMarkerTagId)};
+            }
+            if (!uuid.is_string() || !is_lowercase_uuid(uuid.get<std::string>())) {
+                throw ConfigError{q + " must be a lowercase board UUID"};
+            }
+            site_map[std::stoi(id)] = uuid.get<std::string>();
+        }
+    }
+    return result;
+}
+
+json s4t_markers_json(const S4tMarkerMap& markers) {
+    json j = json::object();
+    for (const auto& [site, tags] : markers) {
+        json t = json::object();
+        for (const auto& [id, uuid] : tags) {
+            t[std::to_string(id)] = uuid;
+        }
+        j[site] = std::move(t);
+    }
+    return j;
+}
+
 json preset_value_json(const FieldValue& v) {
     return std::visit([](const auto& x) { return json(x); }, v);
 }
@@ -250,14 +316,19 @@ json s4t_actions_json(const std::map<std::string, std::vector<S4tActionPreset>>&
     for (const auto& [profile, presets] : actions) {
         json list = json::array();
         for (const auto& a : presets) {
-            json set = json::object();
-            for (const auto& [property, value] : a.set) {
-                set[property] = preset_value_json(value);
+            json preset = {{"action_id", a.action_id},
+                           {"label", a.label},
+                           {"kind", a.kind == ActionKind::Command ? "command" : "acknowledge"}};
+            if (a.clear) {
+                preset["clear"] = *a.clear;
+            } else {
+                json set = json::object();
+                for (const auto& [property, value] : a.set) {
+                    set[property] = preset_value_json(value);
+                }
+                preset["set"] = std::move(set);
             }
-            list.push_back({{"action_id", a.action_id},
-                            {"label", a.label},
-                            {"kind", a.kind == ActionKind::Command ? "command" : "acknowledge"},
-                            {"set", std::move(set)}});
+            list.push_back(std::move(preset));
         }
         j[profile] = std::move(list);
     }
@@ -331,7 +402,8 @@ void read_config(const Reader& root, Config& c) {
     }
     if (root.has("network")) {
         Reader r = root.child("network");
-        r.check_keys({"protocol", "base_url", "auth_url", "keystone", "s4t_actions", "request_timeout_ms",
+        r.check_keys({"protocol", "base_url", "auth_url", "keystone", "s4t_actions", "s4t_markers",
+                      "s4t_short_id_lookup", "s4t_poll_interval_ms", "request_timeout_ms",
                       "health_interval_ms", "maximum_response_bytes", "allow_redirects", "verify_certificate",
                       "development_mode"});
         std::string protocol(to_string(c.network.protocol));
@@ -356,6 +428,11 @@ void read_config(const Reader& root, Config& c) {
         if (const json* actions = r.value("s4t_actions")) {
             c.network.s4t_actions = read_s4t_actions(*actions, r.key_path("s4t_actions"), r.warnings());
         }
+        if (const json* markers = r.value("s4t_markers")) {
+            c.network.s4t_markers = read_s4t_markers(*markers, r.key_path("s4t_markers"));
+        }
+        r.read("s4t_short_id_lookup", c.network.s4t_short_id_lookup);
+        r.read("s4t_poll_interval_ms", c.network.s4t_poll_interval_ms);
         r.read("request_timeout_ms", c.network.request_timeout_ms);
         r.read("health_interval_ms", c.network.health_interval_ms);
         r.read("maximum_response_bytes", c.network.maximum_response_bytes);
@@ -501,6 +578,10 @@ std::expected<void, std::string> validate(const Config& c) {
     if (c.network.health_interval_ms < 1000 || c.network.health_interval_ms > 600000) {
         return fail("network.health_interval_ms must be in 1000..600000");
     }
+    if (c.network.s4t_poll_interval_ms != 0 &&
+        (c.network.s4t_poll_interval_ms < 500 || c.network.s4t_poll_interval_ms > 60000)) {
+        return fail("network.s4t_poll_interval_ms must be 0 or in 500..60000");
+    }
     if (c.network.maximum_response_bytes <= 0 ||
         c.network.maximum_response_bytes > static_cast<int>(kMaxResponseBytes)) {
         return fail("network.maximum_response_bytes must be in 1..65536");
@@ -576,6 +657,9 @@ std::string to_json(const Config& c, int indent) {
             {"project_domain", c.network.keystone.project_domain},
             {"relogin_margin_s", c.network.keystone.relogin_margin_s}}},
           {"s4t_actions", s4t_actions_json(c.network.s4t_actions)},
+          {"s4t_markers", s4t_markers_json(c.network.s4t_markers)},
+          {"s4t_short_id_lookup", c.network.s4t_short_id_lookup},
+          {"s4t_poll_interval_ms", c.network.s4t_poll_interval_ms},
           {"request_timeout_ms", c.network.request_timeout_ms},
           {"health_interval_ms", c.network.health_interval_ms},
           {"maximum_response_bytes", c.network.maximum_response_bytes},

@@ -383,3 +383,127 @@ TEST_CASE("a rejected login hides all data") {
     CHECK(h.dir.view(tag(1)).reason == "Authentication rejected");
     CHECK(h.want(1).empty());
 }
+
+namespace {
+
+DirectoryConfig s4t_config(bool lookup = false, Millis poll = 2000ms) {
+    DirectoryConfig c;
+    c.static_bindings[tag(1)] = "twin-a";
+    c.static_bindings[tag(3)] = "twin-a";
+    c.lookup_unmapped = lookup;
+    c.poll_interval = poll;
+    return c;
+}
+
+ApiResult converging(const ApiRequest& r, bool pending) {
+    ApiResult out = loaded(r);
+    std::get<Device>(out.outcome).converging = pending;
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a configured marker is bound without a lookup") {
+    Harness h;
+    h.dir = DeviceDirectory{s4t_config(), true};
+    auto r = h.want(1);
+    REQUIRE(r.size() == 1);
+    CHECK(r[0].kind == ApiRequestKind::FetchDevice);
+    CHECK(r[0].device_id == "twin-a");
+    CHECK(h.dir.view(tag(1)).device_id == "twin-a");
+
+    // A second marker for the same twin shares the fetch.
+    CHECK(h.want(3).empty());
+    h.dir.apply(loaded(r[0]), h.now);
+    CHECK(h.dir.view(tag(3)).state == DeviceViewState::Live);
+
+    // Refresh fetches the twin again; there is nothing to resolve.
+    REQUIRE(h.dir.refresh(tag(1), h.now));
+    auto again = h.dir.take_requests();
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].kind == ApiRequestKind::FetchDevice);
+}
+
+TEST_CASE("an unmapped marker without the lookup is not registered") {
+    Harness h;
+    h.dir = DeviceDirectory{s4t_config(false), true};
+    CHECK(h.want(2).empty());
+    auto v = h.dir.view(tag(2));
+    CHECK(v.state == DeviceViewState::Unavailable);
+    CHECK(v.reason == "Marker not registered");
+    // Never retried, and refresh has nothing to request.
+    CHECK(h.want(2, 60s).empty());
+    CHECK_FALSE(h.dir.refresh(tag(2), h.now));
+    CHECK(h.dir.take_requests().empty());
+}
+
+TEST_CASE("an unmapped marker with the lookup is resolved") {
+    Harness h;
+    h.dir = DeviceDirectory{s4t_config(true), true};
+    auto r = h.want(2);
+    REQUIRE(r.size() == 1);
+    CHECK(r[0].kind == ApiRequestKind::ResolveMarker);
+    // Mapped markers still skip it.
+    auto m = h.want(1);
+    REQUIRE(m.size() == 1);
+    CHECK(m[0].kind == ApiRequestKind::FetchDevice);
+}
+
+TEST_CASE("a converging twin is polled while selected") {
+    Harness h;
+    h.dir = DeviceDirectory{s4t_config(), true};
+    auto r = h.want(1);
+    REQUIRE(r.size() == 1);
+    h.dir.apply(converging(r[0], true), h.now);
+
+    // Not before the interval has passed since the last fetch.
+    CHECK_FALSE(h.dir.poll(tag(1), h.now + 1999ms));
+    CHECK(h.dir.take_requests().empty());
+    h.now += 2s;
+    REQUIRE(h.dir.poll(tag(1), h.now));
+    auto p = h.dir.take_requests();
+    REQUIRE(p.size() == 1);
+    CHECK(p[0].kind == ApiRequestKind::FetchDevice);
+    // At most one poll in flight.
+    CHECK_FALSE(h.dir.poll(tag(1), h.now + 10s));
+    CHECK(h.dir.view(tag(1)).refreshing);
+
+    // The answer starts a new interval; a converged twin is not polled.
+    h.dir.apply(converging(p[0], false), h.now + 100ms);
+    CHECK_FALSE(h.dir.poll(tag(1), h.now + 10s));
+    CHECK(h.dir.take_requests().empty());
+}
+
+TEST_CASE("polling stops on failures, while logging in, and when disabled") {
+    Harness h;
+    h.dir = DeviceDirectory{s4t_config(), true};
+    auto r = h.want(1);
+    h.dir.apply(converging(r[0], true), h.now);
+    h.now += 2s;
+    REQUIRE(h.dir.poll(tag(1), h.now));
+    auto p = h.dir.take_requests();
+    // A failed poll keeps the data and waits a full interval before the next one.
+    h.dir.apply(failed(p[0], FailureKind::Timeout, true), h.now + 500ms);
+    CHECK(h.dir.view(tag(1)).state == DeviceViewState::Live);
+    CHECK_FALSE(h.dir.poll(tag(1), h.now + 2s));
+    CHECK(h.dir.poll(tag(1), h.now + 2500ms));
+    h.dir.take_requests();
+
+    // Unknown or unbound markers are never polled.
+    CHECK_FALSE(h.dir.poll(tag(2), h.now + 1h));
+    CHECK_FALSE(h.dir.poll(tag(9), h.now + 1h));
+
+    DeviceDirectory relogin{s4t_config(), true};
+    relogin.want(tag(1), h.now);
+    auto lr = relogin.take_requests();
+    REQUIRE(lr.size() == 1);
+    relogin.apply(converging(lr[0], true), h.now);
+    relogin.set_auth(AuthState::Authenticating);
+    CHECK_FALSE(relogin.poll(tag(1), h.now + 1h));
+
+    Harness off;
+    off.dir = DeviceDirectory{s4t_config(false, 0ms), true};
+    auto o = off.want(1);
+    off.dir.apply(converging(o[0], true), off.now);
+    CHECK_FALSE(off.dir.poll(tag(1), off.now + 1h));
+}

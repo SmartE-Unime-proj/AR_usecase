@@ -236,7 +236,15 @@ ApiRequest s4t_action_request() {
     r.invocation = ActionInvocation{"coolant.off", "coolant.off",
                                     "Coolant off", kTwin,
                                     412,           "018fa7d4-8fd4-7b50-a386-71df1ee5513d",
-                                    marker(),      R"({"coolant_on":false})"};
+                                    marker(),      R"({"properties":{"coolant_on":false}})"};
+    return r;
+}
+
+ApiRequest s4t_clear_request() {
+    ApiRequest r = s4t_action_request();
+    r.invocation->action_instance_id = "coolant.withdraw";
+    r.invocation->payload.clear();
+    r.invocation->clear_property = "coolant_on";
     return r;
 }
 
@@ -249,7 +257,12 @@ TEST_CASE("S4T request paths, methods and bodies") {
     CHECK(request_path({9, ApiRequestKind::Health, {}, ""}, Protocol::S4t) == "/health");
     const ApiRequest action = s4t_action_request();
     CHECK(request_path(action, Protocol::S4t) == std::string("/twin/") + kTwin + "/desired");
-    CHECK(request_body(action, Protocol::S4t) == R"({"coolant_on":false})");
+    CHECK(request_body(action, Protocol::S4t) == R"({"properties":{"coolant_on":false}})");
+    CHECK(request_method(action) == HttpMethod::Post);
+    const ApiRequest clear = s4t_clear_request();
+    CHECK(request_path(clear, Protocol::S4t) == std::string("/twin/") + kTwin + "/desired/coolant_on");
+    CHECK(request_method(clear) == HttpMethod::Delete);
+    CHECK(request_body(clear, Protocol::S4t).empty());
     const ApiRequest login{10, ApiRequestKind::Login, {}, ""};
     CHECK(request_path(login, Protocol::S4t) == "/auth/tokens");
     CHECK(request_method(login) == HttpMethod::Post);
@@ -273,14 +286,33 @@ TEST_CASE("S4T responses become the shared result types") {
     const Device& device = std::get<Device>(d.outcome);
     CHECK(device.status.severity == Severity::Info);
     REQUIRE(device.actions.size() == 1); // Presets come from the context.
-    CHECK(device.actions[0].payload == R"({"coolant_on":false})");
+    CHECK(device.actions[0].payload == R"({"properties":{"coolant_on":false}})");
 
-    auto h = interpret_response({9, ApiRequestKind::Health, {}, ""}, http(200, R"({"status":"ok"})"), s4t());
+    auto h = interpret_response({9, ApiRequestKind::Health, {}, ""},
+                                http(200, R"({"ok": true, "writes": 0})"), s4t());
     CHECK(std::holds_alternative<ServiceHealth>(h.outcome));
 
-    auto a = interpret_response(s4t_action_request(), http(200, twin_body("converged")), s4t());
+    auto a = interpret_response(
+        s4t_action_request(),
+        http(200, R"({"ok": true, "correlation_id": "c-9", "properties": {"coolant_on": false}})"), s4t());
     REQUIRE(std::holds_alternative<ActionResult>(a.outcome));
-    CHECK(std::get<ActionResult>(a.outcome).result == ActionResultKind::Completed);
+    CHECK(std::get<ActionResult>(a.outcome).result == ActionResultKind::Accepted);
+    CHECK(std::get<ActionResult>(a.outcome).correlation_id == "c-9");
+    // The old draft answer (a status body) is not a write result.
+    CHECK(failure_of(interpret_response(s4t_action_request(), http(200, twin_body()), s4t())).kind ==
+          FailureKind::InvalidResponse);
+
+    auto c = interpret_response(
+        s4t_clear_request(), http(200, R"({"ok": true, "correlation_id": "c-10", "property": "coolant_on"})"),
+        s4t());
+    REQUIRE(std::holds_alternative<ActionResult>(c.outcome));
+    CHECK(std::get<ActionResult>(c.outcome).result == ActionResultKind::Completed);
+
+    // A clear that finds nothing desired has nothing left to do.
+    auto gone = interpret_response(s4t_clear_request(), http(404, R"({"error": "nothing desired"})"), s4t());
+    REQUIRE(std::holds_alternative<ActionResult>(gone.outcome));
+    CHECK(std::get<ActionResult>(gone.outcome).result == ActionResultKind::Completed);
+    CHECK(std::get<ActionResult>(gone.outcome).status_label == "Nothing to withdraw");
 }
 
 TEST_CASE("S4T errors use the plain message") {
@@ -298,6 +330,34 @@ TEST_CASE("S4T errors use the plain message") {
     f = failure_of(interpret_response(s4t_action_request(), http(403, R"({"error": "read-only"})"), s4t()));
     CHECK(f.kind == FailureKind::Forbidden);
     CHECK(f.message == "read-only");
+
+    // A refused write names the first property and why; the log gets all of them.
+    f = failure_of(interpret_response(s4t_action_request(), http(422, R"({"error": "refused", "details": {
+        "coolant_on": "must be a boolean", "rpm": "must be at most 3000"}})"),
+                                      s4t()));
+    CHECK(f.kind == FailureKind::Service);
+    CHECK_FALSE(f.transient);
+    CHECK(f.message == "Refused: coolant_on must be a boolean");
+    CHECK(f.detail == "HTTP 422 coolant_on: must be a boolean; rpm: must be at most 3000");
+
+    f = failure_of(interpret_response(s4t_action_request(),
+                                      http(409, R"({"error": "device has never reported"})"), s4t()));
+    CHECK_FALSE(f.transient);
+    CHECK(f.message == "Device has not reported yet");
+
+    f = failure_of(
+        interpret_response(s4t_action_request(), http(503, R"({"error": "audit log unavailable"})"), s4t()));
+    CHECK(f.transient);
+    CHECK(f.message == "audit log unavailable");
+
+    f = failure_of(interpret_response(
+        fetch, http(502, R"({"error": "twin store unreachable", "detail": "ditto: 503"})"), s4t()));
+    CHECK(f.message == "twin store unreachable");
+    CHECK(f.detail == "HTTP 502 ditto: 503");
+
+    // A 404 on a write is still a failure.
+    CHECK(failure_of(interpret_response(s4t_action_request(), http(404, R"({"error": "no twin"})"), s4t()))
+              .kind == FailureKind::NotFound);
 }
 
 TEST_CASE("Keystone login: 201 with a subject token") {

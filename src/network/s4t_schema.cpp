@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -76,6 +77,15 @@ std::int64_t required_integer(const json& o, const char* key, std::string_view p
         throw SchemaError{std::string(path) + "." + key + " must be >= " + std::to_string(min)};
     }
     return value;
+}
+
+// Null or absent gives nothing; otherwise an integer >= min.
+std::optional<std::int64_t> optional_integer(const json& o, const char* key, std::string_view path,
+                                             std::int64_t min) {
+    if (!optional(o, key)) {
+        return std::nullopt;
+    }
+    return required_integer(o, key, path, min);
 }
 
 // An optional member that must have the given JSON type when present.
@@ -180,6 +190,23 @@ std::optional<double> as_number(const FieldValue& v) {
     return std::nullopt;
 }
 
+json to_json(const FieldValue& v) {
+    return std::visit([](const auto& x) { return json(x); }, v);
+}
+
+std::size_t code_points(std::string_view s) {
+    std::size_t n = 0;
+    for (const char c : s) {
+        // Count every byte except UTF-8 continuation bytes (10xxxxxx).
+        const auto byte = static_cast<unsigned>(static_cast<unsigned char>(c));
+        n += (byte & 0xC0U) != 0x80U ? 1 : 0;
+    }
+    return n;
+}
+
+// Strings without a max_length are capped at 256 (docs/api-s4t.md 6).
+constexpr std::int64_t kDefaultMaxLength = 256;
+
 std::optional<double> rule_number(const json* rule, const char* key) {
     if (!rule) {
         return std::nullopt;
@@ -206,11 +233,31 @@ std::optional<std::string> rule_problem(const json& rule, const FieldValue& valu
             return "Out of range";
         }
     }
+    if (const json* choices = optional(rule, "enum"); choices && choices->is_array()) {
+        const json v = to_json(value);
+        bool listed = false;
+        for (const json& c : *choices) {
+            // A boolean never equals a number.
+            listed = listed || (c.is_boolean() == v.is_boolean() && c == v);
+        }
+        if (!listed) {
+            return "Not an allowed value";
+        }
+    }
+    if (const auto* s = std::get_if<std::string>(&value)) {
+        const json* limit = optional(rule, "max_length");
+        const std::int64_t max =
+            limit && limit->is_number_integer() ? limit->get<std::int64_t>() : kDefaultMaxLength;
+        if (static_cast<std::int64_t>(code_points(*s)) > max) {
+            return "Too long";
+        }
+    }
     return std::nullopt;
 }
 
 struct TwinState {
     DeviceStatus status;
+    bool converging = false;                           // Some property is still pending.
     std::map<std::string, std::string> property_state; // property -> state
 };
 
@@ -232,6 +279,7 @@ TwinState twin_state(const json* properties) {
             t.property_state[property] = state;
         }
     }
+    t.converging = pending;
     if (unconfirmed) {
         t.status = {"unconfirmed", Severity::Warning, "Unconfirmed"};
     } else if (unknown) {
@@ -283,7 +331,7 @@ DeviceField make_field(const std::string& id, const json* reported, const json* 
 }
 
 std::vector<DeviceAction> make_actions(const std::vector<S4tActionPreset>& presets, const json* allowed,
-                                       bool can_write, std::int64_t revision) {
+                                       const json* desired, bool can_write, std::int64_t revision) {
     std::vector<DeviceAction> actions;
     for (const auto& p : presets) {
         DeviceAction a;
@@ -292,11 +340,21 @@ std::vector<DeviceAction> make_actions(const std::vector<S4tActionPreset>& prese
         a.label = p.label;
         a.kind = p.kind;
         a.expected_device_version = revision;
-        a.payload = serialize_desired(p.set);
         a.enabled = true;
+        if (p.clear) {
+            a.clear_property = p.clear;
+        } else {
+            a.payload = serialize_desired(p.set);
+        }
         if (!can_write) {
             a.enabled = false;
             a.disabled_reason = "Read-only twin";
+        } else if (p.clear) {
+            // Any property can be withdrawn, on the allowlist or not.
+            if (!desired || !desired->contains(*p.clear)) {
+                a.enabled = false;
+                a.disabled_reason = "Nothing to withdraw";
+            }
         } else {
             for (const auto& [property, value] : p.set) {
                 const json* rule = allowed ? optional(*allowed, property.c_str()) : nullptr;
@@ -325,7 +383,18 @@ Device twin_device(const json& doc, std::string_view requested_uuid, const S4tAc
     }
     Device d;
     d.device_id = uuid;
-    d.version = required_integer(doc, "revision", "twin", 0);
+    // Every top-level field is always present; the ones read here must be.
+    for (const char* key : {"revision", "reported", "desired", "properties", "allowed", "can_write"}) {
+        if (!doc.contains(key)) {
+            throw SchemaError{std::string("twin.") + key + " is required"};
+        }
+    }
+    // Nullable: a twin without a revision yet counts as revision 0.
+    d.version = optional_integer(doc, "revision", "twin", 0).value_or(0);
+    optional_string(doc, "board_type", "twin");
+    if (const json* t = optional(doc, "confirm_timeout"); t && !t->is_number()) {
+        throw SchemaError{"twin.confirm_timeout must be a number"};
+    }
     if (auto name = optional_string(doc, "name", "twin"); name && !name->empty()) {
         d.name = truncate_code_points(std::move(*name), kMaxDeviceName);
     }
@@ -338,9 +407,10 @@ Device twin_device(const json& doc, std::string_view requested_uuid, const S4tAc
 
     TwinState state = twin_state(properties);
     d.status = state.status;
+    d.converging = state.converging;
 
     auto add = [&](const std::string& id, const json* rep) {
-        if (d.fields.size() >= kMaxFields || !is_valid_code(id)) {
+        if (d.fields.size() >= kMaxFields || !is_s4t_property_name(id)) {
             return;
         }
         const json* want = desired ? optional(*desired, id.c_str()) : nullptr;
@@ -365,10 +435,35 @@ Device twin_device(const json& doc, std::string_view requested_uuid, const S4tAc
 
     if (profile) {
         if (auto it = presets.find(*profile); it != presets.end()) {
-            d.actions = make_actions(it->second, allowed, can_write && can_write->get<bool>(), d.version);
+            d.actions =
+                make_actions(it->second, allowed, desired, can_write && can_write->get<bool>(), d.version);
         }
     }
     return d;
+}
+
+// The common part of a write answer: `ok` true and a correlation id.
+json write_answer(std::string_view body, const char* path) {
+    json doc = parse_object(body);
+    const json& ok = required(doc, "ok", path);
+    if (!ok.is_boolean() || !ok.get<bool>()) {
+        throw SchemaError{std::string(path) + ".ok is not true"};
+    }
+    return doc;
+}
+
+ActionResult write_result(const json& doc, const ActionInvocation& requested, ActionResultKind kind,
+                          const char* code, const char* label) {
+    ActionResult r;
+    r.client_request_id = requested.client_request_id;
+    r.device_id = requested.device_id;
+    r.action_id = requested.action_id;
+    r.result = kind;
+    r.device_version = requested.expected_device_version;
+    r.status_code = code;
+    r.status_label = label;
+    r.correlation_id = truncate_code_points(required_string(doc, "correlation_id", "write"), 128);
+    return r;
 }
 
 template <typename F>
@@ -397,6 +492,17 @@ bool is_lowercase_uuid(std::string_view s) {
         }
     }
     return true;
+}
+
+bool is_s4t_property_name(std::string_view s) {
+    if (s.empty() || s.size() > 64) {
+        return false;
+    }
+    auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    if (!letter(s[0])) {
+        return false;
+    }
+    return std::ranges::all_of(s.substr(1), [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
 }
 
 std::optional<std::int64_t> rfc3339_to_unix(std::string_view s) {
@@ -434,6 +540,10 @@ std::string s4t_desired_path(std::string_view uuid) {
     return "/twin/" + std::string(uuid) + "/desired";
 }
 
+std::string s4t_desired_property_path(std::string_view uuid, std::string_view property) {
+    return s4t_desired_path(uuid) + "/" + std::string(property);
+}
+
 std::string s4t_health_path() {
     return "/health";
 }
@@ -456,11 +566,11 @@ std::string serialize_keystone_login(const KeystoneCredentials& c) {
 }
 
 std::string serialize_desired(const std::vector<std::pair<std::string, FieldValue>>& values) {
-    nlohmann::json body = nlohmann::json::object();
+    nlohmann::json properties = nlohmann::json::object();
     for (const auto& [key, value] : values) {
-        std::visit([&](const auto& x) { body[key] = x; }, value);
+        std::visit([&](const auto& x) { properties[key] = x; }, value);
     }
-    return body.dump();
+    return nlohmann::json{{"properties", std::move(properties)}}.dump();
 }
 
 std::expected<MarkerBinding, std::string> parse_s4t_short_id(std::string_view body,
@@ -491,8 +601,9 @@ std::expected<Device, std::string> parse_twin_status(std::string_view body, std:
 std::expected<ServiceHealth, std::string> parse_s4t_health(std::string_view body) {
     return guarded([&] {
         const json doc = parse_object(body);
-        if (required_string(doc, "status", "health") != "ok") {
-            throw SchemaError{"health.status is not \"ok\""};
+        const json& ok = required(doc, "ok", "health");
+        if (!ok.is_boolean() || !ok.get<bool>()) {
+            throw SchemaError{"health.ok is not true"};
         }
         return ServiceHealth{"ok"};
     });
@@ -541,19 +652,60 @@ std::expected<LoginResult, std::string> parse_keystone_login(std::string_view bo
 std::expected<ActionResult, std::string> parse_desired_result(std::string_view body,
                                                               const ActionInvocation& requested) {
     return guarded([&] {
-        const Device d = twin_device(parse_object(body), requested.device_id, {});
-        ActionResult r;
-        r.client_request_id = requested.client_request_id;
-        r.device_id = d.device_id;
-        r.device_name = d.name;
-        r.action_id = requested.action_id;
-        // The twin has accepted the desired values; the device confirms them later.
-        r.result = d.status.code == "in_sync" ? ActionResultKind::Completed : ActionResultKind::Accepted;
-        r.device_version = d.version;
-        r.status_code = d.status.code;
-        r.status_label = d.status.label;
-        return r;
+        const json doc = write_answer(body, "desired");
+        if (!optional_of(doc, "properties", "desired", json::value_t::object, "an object")) {
+            throw SchemaError{"desired.properties is required"};
+        }
+        // The twin holds the values now; the device confirms them later and
+        // the client polls the status until it does (docs/api-s4t.md 6).
+        return write_result(doc, requested, ActionResultKind::Accepted, "waiting", "Waiting for the device");
     });
+}
+
+std::expected<ActionResult, std::string> parse_clear_result(std::string_view body,
+                                                            const ActionInvocation& requested) {
+    return guarded([&] {
+        const json doc = write_answer(body, "clear");
+        if (required_string(doc, "property", "clear") != requested.clear_property.value_or("")) {
+            throw SchemaError{"clear.property does not match the request"};
+        }
+        return write_result(doc, requested, ActionResultKind::Completed, "withdrawn", "Withdrawn");
+    });
+}
+
+std::optional<S4tRefusal> parse_s4t_refusal(std::string_view body) {
+    const json doc = json::parse(body, nullptr, /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return std::nullopt;
+    }
+    const json* details = optional(doc, "details");
+    if (!details || !details->is_object() || details->empty()) {
+        return std::nullopt;
+    }
+    S4tRefusal r;
+    for (const auto& [property, reason] : details->items()) {
+        const std::string why = reason.is_string() ? reason.get<std::string>() : reason.dump();
+        if (r.message.empty()) {
+            std::string message = "Refused: ";
+            message.append(property).append(" ").append(why);
+            r.message = truncate_code_points(std::move(message), kMaxErrorMessage);
+        }
+        r.detail.append(r.detail.empty() ? "" : "; ").append(property).append(": ").append(why);
+    }
+    r.detail = truncate_code_points(std::move(r.detail), 1024);
+    return r;
+}
+
+std::optional<std::string> parse_s4t_error_detail(std::string_view body) {
+    const json doc = json::parse(body, nullptr, /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return std::nullopt;
+    }
+    const json* d = optional(doc, "detail");
+    if (!d || !d->is_string()) {
+        return std::nullopt;
+    }
+    return truncate_code_points(d->get<std::string>(), kMaxErrorMessage);
 }
 
 std::optional<std::string> parse_s4t_error(std::string_view body) {

@@ -271,6 +271,10 @@ represented as separate UI states. Previously valid device data may remain
 visible while a refresh is pending, but the prototype has no stale-data state or
 automatic refresh cadence.
 
+**S4T variant (D-114).** While the selected twin has a pending desired value,
+the client fetches it again every `network.s4t_poll_interval_ms` until the
+value settles.
+
 `loading` uses a pulsing neutral ring. `unavailable` uses a neutral warning
 ring; `lost` uses the same ring with a lost indicator.
 
@@ -781,7 +785,9 @@ the device service is the S4T Twin API ([`docs/api-s4t.md`](api-s4t.md)).
 Every protected request then carries `X-Auth-Token: <token>`, where the token
 comes from an OpenStack Keystone password login. The endpoints and response
 formats of sections 11.3–11.8 are replaced by those of `docs/api-s4t.md`; the
-bounds of 11.9 still apply.
+bounds of 11.9 still apply. Markers are bound to twins by the configured map
+`network.s4t_markers`, and looked up only when `network.s4t_short_id_lookup`
+is enabled (D-113).
 
 ### 11.3 Marker resolution
 

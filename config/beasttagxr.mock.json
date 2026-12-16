@@ -2,6 +2,7 @@
 // (docs/api-s4t.md). Plain HTTP is accepted only because development_mode is
 // on and both hosts are loopback addresses. Run with
 // BEASTTAGXR_USERNAME=glasses BEASTTAGXR_PASSWORD=glasses-dev.
+// Tags 0-3 are mapped here; the others use the mock's draft short-ID lookup.
 {
   "site_id": "building-a",
 
@@ -23,16 +24,28 @@
     "keystone": { "project": "smart-e" },
     "development_mode": true,
     "request_timeout_ms": 3000,
+    "s4t_markers": {
+      "building-a": {
+        "0": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13",
+        "1": "6c2d9e14-0b3a-4f7e-8d51-2a9c7e4b1f60",
+        "2": "a1f47b03-9c2e-4d6a-b8e5-7f30d2c9e481",
+        "3": "3f8a1c52-7d0e-4b6a-9e21-5c4d8b7a0f13"
+      }
+    },
+    "s4t_short_id_lookup": true,
+    "s4t_poll_interval_ms": 2000,
     "s4t_actions": {
       "cnc_mill": [
-        { "action_id": "coolant.on", "label": "Coolant on", "set": { "coolant_on": true } },
         { "action_id": "coolant.off", "label": "Coolant off", "set": { "coolant_on": false } },
         { "action_id": "spindle.slow", "label": "Spindle 900 rpm", "set": { "spindle_speed_setpoint_rpm": 900 } },
-        { "action_id": "spindle.max", "label": "Spindle 3500 rpm", "set": { "spindle_speed_setpoint_rpm": 3500 } }
+        { "action_id": "mode.manual", "label": "Manual mode", "set": { "mode": "manual" } },
+        { "action_id": "spindle.withdraw", "label": "Withdraw speed", "clear": "spindle_speed_setpoint_rpm" }
       ],
       "printer": [
         { "action_id": "fan.off", "label": "Fan off", "set": { "fan_on": false } },
-        { "action_id": "nozzle.cool", "label": "Cool nozzle", "set": { "nozzle_temp_c": 0 } }
+        { "action_id": "nozzle.cool", "label": "Cool nozzle", "set": { "nozzle_temp_c": 0 } },
+        { "action_id": "nozzle.hot", "label": "Nozzle 300 C", "set": { "nozzle_temp_c": 300 } },
+        { "action_id": "fan.withdraw", "label": "Withdraw fan", "clear": "fan_on" }
       ],
       "compressor": [
         { "action_id": "pressure.low", "label": "Pressure 6 bar", "set": { "pressure_bar": 6.0 } },

@@ -10,6 +10,7 @@
 
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -82,13 +83,18 @@ struct KeystoneConfig {
 };
 
 // A parameterless HUD action that sets fixed desired values on an S4T twin
-// (D-109). Values are kept sorted by property name.
+// (D-109), or withdraws one desired value. Values are kept sorted by
+// property name; `set` is empty when `clear` is present.
 struct S4tActionPreset {
     std::string action_id;
     std::string label;
     ActionKind kind = ActionKind::Command;
     std::vector<std::pair<std::string, FieldValue>> set;
+    std::optional<std::string> clear = std::nullopt;
 };
+
+// site_id -> AprilTag ID -> board UUID (D-113).
+using S4tMarkerMap = std::map<std::string, std::map<int, std::string>>;
 
 struct NetworkConfig {
     Protocol protocol = Protocol::S4t;
@@ -99,6 +105,13 @@ struct NetworkConfig {
     KeystoneConfig keystone;
     // Twin profile -> presets (s4t only).
     std::map<std::string, std::vector<S4tActionPreset>> s4t_actions;
+    // s4t only: markers bound without a request (D-113).
+    S4tMarkerMap s4t_markers;
+    // s4t only: look unmapped markers up with the draft short-ID route.
+    bool s4t_short_id_lookup = false;
+    // s4t only: poll a selected twin this often while a desired value is
+    // pending; 0 disables polling (D-114).
+    int s4t_poll_interval_ms = 2000;
     int request_timeout_ms = 3000;
     int health_interval_ms = 10000; // GET /health probe period (D-094).
     int maximum_response_bytes = 65536;
